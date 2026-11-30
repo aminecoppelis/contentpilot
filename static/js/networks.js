@@ -213,12 +213,80 @@
   };
 
   /* --- Modale Buffer --- */
+  var bufferPicker=document.getElementById('bufferChannelPicker');
+  var bufferKey=document.getElementById('bufferApiKey');
+  var bufferLoad=document.getElementById('bufferLoadChannels');
+  var bufferLookup, bufferOriginalChannel, bufferOriginalName, bufferAutomaticName;
+
+  function resetBufferChannels(){
+    if(bufferLookup){bufferLookup.abort();bufferLookup=null;}
+    bufferLoad.disabled=false;
+    bufferPicker.replaceChildren(new Option(window.t('js.net.buffer_choose_channel'),''));
+    if(bufferOriginalChannel)bufferPicker.add(new Option(bufferOriginalName,bufferOriginalChannel,true,true));
+    document.getElementById('bufferChannelId').value=bufferPicker.value;
+  }
+
+  if(bufferPicker){
+    bufferKey.addEventListener('input',function(){
+      resetBufferChannels();
+      document.getElementById('bufferFormStatus').textContent='';
+    });
+    bufferPicker.addEventListener('change',function(){
+      document.getElementById('bufferChannelId').value=bufferPicker.value;
+      var name=document.getElementById('bufferDisplayName');
+      var selected=bufferPicker.selectedOptions[0];
+      if(selected&&selected.dataset.channelName&&(!name.value||name.value===bufferAutomaticName)){
+        bufferAutomaticName=selected.dataset.channelName.slice(0,120);
+        name.value=bufferAutomaticName;
+      }
+    });
+    bufferLoad.addEventListener('click',async function(){
+      var apiKey=bufferKey.value.trim();
+      var status=document.getElementById('bufferFormStatus');
+      if(!apiKey){status.className='bufferStatus error';status.textContent=window.t('js.net.buffer_api_required');bufferKey.focus();return;}
+      resetBufferChannels();
+      var controller=new AbortController();bufferLookup=controller;
+      bufferLoad.disabled=true;status.className='bufferStatus';status.textContent=window.t('js.net.buffer_loading_channels');
+      try{
+        var response=await fetch(WEBHOOK_BASE+'/networks/buffer/channels',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:apiKey}),signal:controller.signal});
+        var data=await response.json();
+        if(!response.ok||!data.success)throw new Error('Buffer discovery failed');
+        if(bufferLookup!==controller)return;
+        var groups=new Map();
+        data.channels.forEach(function(channel){
+          if(channel.id===bufferOriginalChannel)return;
+          var label=channel.organization||'Buffer';
+          if(!groups.has(label)){
+            var group=document.createElement('optgroup');group.label=label;
+            bufferPicker.appendChild(group);groups.set(label,group);
+          }
+          var option=new Option(channel.service?channel.name+' · '+channel.service:channel.name,channel.id);
+          option.dataset.channelName=channel.name;groups.get(label).appendChild(option);
+        });
+        if(!bufferOriginalChannel&&data.channels.length===1){
+          bufferPicker.value=data.channels[0].id;bufferPicker.dispatchEvent(new Event('change'));
+        }
+        status.textContent=window.t(data.partial?'js.net.buffer_channels_partial':
+          (data.channels.length?'js.net.buffer_channels_ready':'js.net.buffer_no_channels'));
+      }catch(error){
+        if(bufferLookup===controller){status.className='bufferStatus error';status.textContent=window.t('js.net.buffer_channels_failed');}
+      }finally{
+        if(bufferLookup===controller){bufferLookup=null;bufferLoad.disabled=false;}
+      }
+    });
+  }
+
   window.openBufferModal=function(accountId,displayName,channelId){
     var modal=document.getElementById('bufferModal');
     if(!modal)return false;
     document.getElementById('bufferAccountId').value=accountId||'';
     document.getElementById('bufferDisplayName').value=displayName||'';
     document.getElementById('bufferChannelId').value=channelId||'';
+    bufferOriginalChannel=channelId||'';
+    bufferOriginalName=displayName||bufferOriginalChannel;
+    bufferAutomaticName='';
+    if(bufferPicker)resetBufferChannels();
     var apiKeyInput=document.getElementById('bufferApiKey');
     if(apiKeyInput){
       apiKeyInput.value='';
@@ -239,6 +307,7 @@
   window.closeBufferModal=function(){
     var m=document.getElementById('bufferModal');
     if(m)m.classList.remove('isOpen');
+    if(bufferPicker){resetBufferChannels();bufferKey.value='';}
     return false;
   };
   window.saveBufferAccount=async function(event){

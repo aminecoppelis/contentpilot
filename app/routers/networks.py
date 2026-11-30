@@ -4,11 +4,13 @@ OAuth Meta/Instagram avec état anti-CSRF (Cahier technique §3.7).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, Request, Depends, Body
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
@@ -637,6 +639,20 @@ async def post_networks_action(payload: dict = Body(...), user=Depends(require_a
     return JSONResponse({"success": False, "error": "INVALID_ACTION", "message": "Action inconnue."}, status_code=400)
 
 
+@router.post('/networks/buffer/channels')
+async def post_buffer_channels(payload: dict = Body(...), user=Depends(require_auth)):
+    from app.services.buffer import discover_channels
+
+    key = payload.get('api_key')
+    if not isinstance(key, str) or not 0 < len(key.strip()) <= 4096 or any(char.isspace() for char in key.strip()):
+        return JSONResponse({'success': False, 'error': 'BUFFER_KEY_REQUIRED'}, status_code=422)
+    try:
+        channels, partial = await discover_channels(key.strip())
+    except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
+        return JSONResponse({'success': False, 'error': 'BUFFER_DISCOVERY_FAILED'}, status_code=502)
+    return JSONResponse({'success': True, 'channels': channels, 'partial': partial}, headers={'Cache-Control': 'no-store'})
+
+
 @router.post("/networks/buffer/save")
 async def post_buffer_save(payload: dict = Body(...), user=Depends(require_auth)):
     """Ajoute/modifie un canal Buffer en validant à la fois la clé et le Channel ID."""
@@ -657,7 +673,7 @@ async def post_buffer_save(payload: dict = Body(...), user=Depends(require_auth)
     if account_id:
         async with pool.acquire() as conn:
             existing = await fetch_accessible_account(conn, account_id, user.active_workspace_id)
-        if existing is None:
+        if existing is None or existing['provider'] != 'buffer':
             return JSONResponse({"success": False, "error": "NOT_FOUND",
                                  "message": "Compte Buffer introuvable."}, status_code=404)
         if not existing["is_owner_workspace"]:
@@ -678,6 +694,8 @@ async def post_buffer_save(payload: dict = Body(...), user=Depends(require_auth)
             first = channel_data["errors"][0] if channel_data["errors"] else {}
             raise ValueError(str(first.get("message") or "Channel ID Buffer invalide."))
         channel = ((channel_data.get("data") or {}).get("channel") or {}) if isinstance(channel_data, dict) else {}
+        if not isinstance(channel, dict) or channel.get('id') != channel_id:
+            raise ValueError("Channel ID Buffer invalide ou inaccessible avec cette clé.")
         service = str(channel.get("service") or "").strip().lower()
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"success": False, "error": "BUFFER_AUTH_FAILED",

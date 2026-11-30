@@ -10,6 +10,8 @@ Authentification : Bearer token (clé API utilisateur, stockée chiffrée).
 """
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 BUFFER_GRAPHQL_URL = "https://api.buffer.com"
@@ -117,6 +119,50 @@ async def get_channel(api_key: str, channel_id: str) -> httpx.Response:
         '{ id name displayName service organizationId isQueuePaused isLocked isDisconnected } }'
     )
     return await buffer_graphql_request(api_key, query)
+
+
+async def discover_channels(api_key: str) -> tuple[list[dict], bool]:
+    """List the social channels available to the supplied key across its organizations."""
+    async def query_data(query: str) -> dict:
+        response = await asyncio.wait_for(buffer_graphql_request(api_key, query), timeout=12)
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or data.get('errors') or not isinstance(data.get('data'), dict):
+            raise ValueError('Invalid Buffer GraphQL response')
+        return data['data']
+
+    account = (await query_data('query GetOrganizations { account { organizations { id name } } }')).get('account')
+    organizations = account.get('organizations') if isinstance(account, dict) else None
+    if not isinstance(organizations, list):
+        raise ValueError('Missing Buffer organizations')
+    concurrency = asyncio.Semaphore(4)
+
+    async def organization_channels(organization):
+        if not isinstance(organization, dict) or not isinstance(organization.get('id'), str) or not organization['id']:
+            raise ValueError('Invalid Buffer organization')
+        org_id = _esc_graphql(organization['id'])
+        async with concurrency:
+            data = await query_data(f'query GetChannels {{ channels(input: {{ organizationId: "{org_id}" }}) '
+                                    '{ id name displayName service } }')
+        channels = data.get('channels')
+        if not isinstance(channels, list):
+            raise ValueError('Missing Buffer channels')
+        return [
+            {'id': channel['id'], 'name': str(channel.get('displayName') or channel.get('name') or channel['id']),
+             'service': str(channel.get('service') or ''), 'organization': str(organization.get('name') or '')}
+            for channel in channels if isinstance(channel, dict) and isinstance(channel.get('id'), str) and channel['id']
+        ]
+
+    results = await asyncio.wait_for(asyncio.gather(*(organization_channels(org) for org in organizations),
+                                                   return_exceptions=True), timeout=20)
+    successes = [result for result in results if isinstance(result, list)]
+    if results and not successes:
+        raise ValueError('Could not read Buffer channels')
+    channels = {}
+    for group in successes:
+        for channel in group:
+            channels.setdefault(channel['id'], channel)
+    return list(channels.values()), len(successes) < len(results)
 
 
 async def get_queue(api_key: str, channel_id: str) -> httpx.Response:

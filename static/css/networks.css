@@ -58,13 +58,14 @@
 .shareModal h2,.bufferModal h2{margin:0 0 10px;font-size:21px;letter-spacing:-.03em}
 .shareModal p,.bufferModal p{color:var(--muted);font-size:13px;line-height:1.5;margin:0 0 16px}
 .shareModal label,.bufferForm label{display:block;font-weight:900;font-size:13px;margin:14px 0 6px;color:#334155}
-.shareModal select,.bufferForm input{width:100%;min-height:44px;border:1px solid #cbd5e1;border-radius:14px;
+.shareModal select,.bufferForm input,.bufferForm select{width:100%;min-height:44px;border:1px solid #cbd5e1;border-radius:14px;
   padding:0 12px;font:inherit;font-size:14px}
 .shareModalActions,.bufferActions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
 .bufferModalTop{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
 .bufferModalClose{border:1px solid var(--line);background:#fff;width:36px;height:36px;border-radius:11px;
   font-size:20px;cursor:pointer;color:#475569;flex:0 0 auto}
 .bufferHelp{margin-top:12px;color:var(--muted);font-size:12px;line-height:1.5}
+.bufferNameHint{display:inline-block;margin-top:6px;padding:4px 10px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:12px;font-weight:600;line-height:1.45}
 .bufferStatus{margin-top:12px;font-size:13px;font-weight:800;min-height:18px}
 .bufferStatus.error{color:#991b1b}
 .bufferStatus.success{color:#047857}
