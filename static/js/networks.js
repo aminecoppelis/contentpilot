@@ -223,6 +223,15 @@
     tiktok:'TikTok',pinterest:'Pinterest',twitter:'X',x:'X',threads:'Threads',bluesky:'Bluesky',
     mastodon:'Mastodon',googlebusiness:'Google Business Profile'};
 
+  function updateBufferAction(channelId){
+    var canSave=Boolean(channelId);
+    document.getElementById('bufferChannelId').value=channelId;
+    bufferSave.hidden=!canSave;
+    bufferSave.disabled=!canSave;
+    bufferLoad.classList.toggle('bufferSave',!canSave);
+    bufferLoad.classList.toggle('bufferCancel',canSave);
+  }
+
   function addBufferChannel(channel,selected){
     var label=document.createElement('label');
     var radio=document.createElement('input');
@@ -248,11 +257,15 @@
     bufferPicker.replaceChildren();
     if(bufferOriginalChannel)addBufferChannel({id:bufferOriginalChannel,name:bufferOriginalName},true);
     bufferChannelStep.hidden=!bufferOriginalChannel;
-    document.getElementById('bufferChannelId').value=bufferOriginalChannel;
-    bufferSave.disabled=!bufferOriginalChannel;
+    updateBufferAction(bufferOriginalChannel);
   }
 
   if(bufferPicker){
+    bufferKey.addEventListener('keydown',function(event){
+      if(event.key!=='Enter'||event.isComposing||bufferOriginalChannel)return;
+      event.preventDefault();
+      if(!bufferLoad.disabled)bufferLoad.click();
+    });
     bufferKey.addEventListener('input',function(){
       resetBufferChannels();
       document.getElementById('bufferFormStatus').textContent='';
@@ -260,8 +273,7 @@
     bufferPicker.addEventListener('change',function(event){
       var selected=event.target;
       if(!selected.matches('input[type="radio"]')||!selected.checked)return;
-      document.getElementById('bufferChannelId').value=selected.value;
-      bufferSave.disabled=false;
+      updateBufferAction(selected.value);
       var name=document.getElementById('bufferDisplayName');
       if(selected.dataset.channelName&&(!name.value||name.value===bufferAutomaticName)){
         bufferAutomaticName=selected.dataset.channelName.slice(0,120);
@@ -344,6 +356,7 @@
       api_key:document.getElementById('bufferApiKey').value||'',
       channel_id:document.getElementById('bufferChannelId').value||''
     };
+    if(!payload.channel_id)return false;
     btn.disabled=true; status.className='bufferStatus'; status.textContent=window.t('js.net.testing_key');
     try{
       var r=await fetch(WEBHOOK_BASE+'/networks/buffer/save',{
