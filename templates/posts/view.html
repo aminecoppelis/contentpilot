@@ -56,7 +56,8 @@
 {% endif %}
 {% for idea in ideas %}
   {% set i = loop.index0 %}
-  <article class="card" id="card-{{ i }}" data-idea-id="{{ idea.idea_id }}" data-idea-index="{{ i }}" {% if not read_only %}data-post-flow data-flow-step="{{ 2 if idea.is_published or idea.is_scheduled else 0 }}"{% endif %}>
+  {% set review_ready = idea.is_published or idea.is_scheduled or (idea.selected_media_id and (idea.full_text|trim)) %}
+  <article class="card" id="card-{{ i }}" data-idea-id="{{ idea.idea_id }}" data-idea-index="{{ i }}" {% if not read_only %}data-post-flow data-flow-step="{{ 2 if review_ready else 0 }}"{% endif %}>
     <div class="top">
       <div><span class="num">{{ t('js.editor.variant', n=loop.index) }}</span>
         <span class="format" id="format-{{ i }}">{{ idea.recommended_format }}</span></div>
@@ -294,7 +295,7 @@ window.__PG_VIEW = {
   publicationJobs: {{ publication_jobs | default([]) | tojson }}
 };
 </script>
-<script src="/static/js/consultation.js?v=36-youtube-publication"></script>
-<script src="/static/js/post-flow.js?v=3-editor-journey"></script>
+<script src="/static/js/consultation.js?v=37-media-review"></script>
+<script src="/static/js/post-flow.js?v=4-media-review"></script>
 <script src="/static/js/post-editor.js?v=1"></script>
 {% endblock %}

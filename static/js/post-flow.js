@@ -28,6 +28,7 @@
       }finally{busy=false;card.querySelectorAll('[data-flow-go],[data-flow-next],[data-flow-previous]').forEach(function(b){b.disabled=false;});}
     }
     card.querySelectorAll('[data-flow-go]').forEach(function(button){button.onclick=function(){go(Number(button.dataset.flowGo),true);};});
+    card.addEventListener('pg:post-media-selected',function(){go(2,false);});
     previous.onclick=function(){go(current-1,true);};next.onclick=function(){go(current+1,true);};
     var host=card.querySelector('[data-flow-stepper]');
     if(window.ej&&ej.navigations&&ej.navigations.Stepper){

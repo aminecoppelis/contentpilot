@@ -302,14 +302,20 @@
   }
   function mediaKindLabel(media){return String(media&&media.media_type||'').toLowerCase()==='video'?window.t('js.video'):window.t('js.image');}
   function mediaByPos(i,pos){var items=readyMediaItems(ideaAt(i).media||[]);return items[Number(pos)]||null;}
+  function notifyPostMediaSelected(i){
+    var card=document.getElementById('card-'+i);
+    if(card)card.dispatchEvent(new CustomEvent('pg:post-media-selected'));
+  }
   function acceptLoadedMedia(i,items,revision){
-    var idea=ideaAt(i),previous=idea.media||[];items=readyMediaItems(items);
+    var idea=ideaAt(i),previous=idea.media||[],previousSelection=idea.selected_media_id;items=readyMediaItems(items);
     if(revision!==(idea._mediaSelectionRevision||0)){
       var id=String(idea.selected_media_id||''),chosen=previous.find(function(m){return String(m.id||'')===id;});
       if(chosen&&!items.some(function(m){return String(m.id||'')===id;}))items.push(chosen);
       items.forEach(function(m){m.media_role=String(m.id||'')===id?'cover':null;});
     }else{var cover=items.find(function(m){return m.media_role==='cover';});idea.selected_media_id=cover?cover.id:null;}
-    idea.media=items;idea.media_count=items.length;return items;
+    idea.media=items;idea.media_count=items.length;
+    if(idea.selected_media_id&&idea.selected_media_id!==previousSelection)notifyPostMediaSelected(i);
+    return items;
   }
   function mediaCarouselHtml(items,i){
     items=readyMediaItems(items);
@@ -441,6 +447,7 @@
         else if(!selected&&badge)badge.remove();
       });
       showToast(window.t('js.cons.media_selected'),'success');
+      notifyPostMediaSelected(i);
     }catch(e){
       if(clickedBtn){clickedBtn.disabled=false;clickedBtn.classList.remove('loading');delete clickedBtn.dataset.loading;clickedBtn.textContent=original;}
       showToast(e.message||window.t('js.cons.select_failed'),'error');

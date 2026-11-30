@@ -4,6 +4,11 @@ from app.i18n import SUPPORTED_LOCALES
 
 
 class EditorPresentationTests(unittest.TestCase):
+    def test_only_the_post_with_a_selected_visual_opens_in_review(self):
+        html = render('fr', selected_index=1)
+        self.assertRegex(html, r'<article[^>]+id="card-0"[^>]+data-flow-step="0"')
+        self.assertRegex(html, r'<article[^>]+id="card-1"[^>]+data-flow-step="2"')
+
     def test_published_content_does_not_offer_publication_in_any_language(self):
         for locale in SUPPORTED_LOCALES:
             html = render(locale, published=True)
