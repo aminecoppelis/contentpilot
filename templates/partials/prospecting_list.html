@@ -10,7 +10,8 @@
       <thead><tr>
         <th>{{ t('prospecting.campaign_name') }}</th><th>{{ t('common.status') }}</th>
         <th>{{ t('prospecting.progress') }}</th><th>{{ t('prospecting.found') }}</th>
-        <th>{{ t('prospecting.added') }}</th><th>{{ t('prospecting.status.sent') }}</th>
+        <th>{{ t('prospecting.added') }}</th><th>{{ t('prospecting.invitation.invited') }}</th>
+        <th>{{ t('prospecting.invitation.connected') }}</th><th>{{ t('prospecting.status.sent') }}</th>
         <th>{{ t('prospecting.status.failed') }}</th><th>{{ t('prospecting.status.unknown') }}</th>
         <th>{{ t('common.actions') }}</th>
       </tr></thead>
@@ -20,7 +21,7 @@
           <td><strong>{{ item.name }}</strong></td>
           <td><span data-stat="status" class="statusPill">{{ t('prospecting.search_status.' ~ item.search_status) }}</span></td>
           <td data-grid-value="{{ item.search_progress }}"><span data-stat="progress">{{ item.search_progress }}%</span><progress data-meter value="{{ item.search_progress }}" max="100" aria-label="{{ t('prospecting.progress') }}"></progress></td>
-          {% for key in ['found', 'added', 'sent', 'failed', 'review'] %}<td><span data-stat="{{ key }}">{{ item[key] }}</span></td>{% endfor %}
+          {% for key in ['found', 'added', 'invited', 'connected', 'sent', 'failed', 'review'] %}<td><span data-stat="{{ key }}">{{ item[key] }}</span></td>{% endfor %}
           <td><a class="btn secondary tiny" href="/app/prospecting/campaigns/{{ item.id }}">{{ t('prospecting.open_campaign') }}</a></td>
         </tr>
         {% endfor %}

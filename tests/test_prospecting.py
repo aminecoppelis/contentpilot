@@ -16,6 +16,57 @@ from app.services import unipile
 from app.worker import prospecting_cron
 
 
+def test_provider_id_is_not_used_as_a_public_profile_link():
+    identifier = 'ACoAAci6x94bT0VoH3kF8IIqXCIku5h9DbzY41Y'
+    results = {'data': [
+        {'public_identifier': identifier, 'profile_url': f'https://www.linkedin.com/in/{identifier}'},
+        {'public_identifier': identifier, 'profile_url': 'https://www.linkedin.com/in/contact-valide'},
+    ]}
+    assert [slug for slug, _ in prospecting_cron.real_profiles(results)] == ['contact-valide']
+    with patch.object(unipile, 'get_profile', AsyncMock()) as lookup:
+        outcome = asyncio.run(prospecting.send_to_profile('acc_example', identifier.lower(), 'Bonjour'))
+    assert outcome == ('failed', 'invalid_profile', None)
+    lookup.assert_not_awaited()
+
+
+def test_invitation_batch_uses_linkedin_ids_and_skips_existing_or_connected_profiles():
+    campaign_id = uuid4()
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    conn.fetchrow.side_effect = [{'id': campaign_id}, {'unipile_account_id': 'acc_example'}]
+    conn.fetch.return_value = [{'profile_slug': slug} for slug in ('new', 'existing', 'connected')]
+    conn.fetchval.side_effect = [True, None]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    conn.transaction = acquire
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    lookup = AsyncMock(side_effect=[
+        {'id': 'ACoNew'}, {'id': 'ACoExisting'},
+        {'id': 'ACoConnected', 'specifics': {'is_mutual_contact': True}},
+    ])
+    upstream = AsyncMock(return_value={})
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(unipile, 'get_profile', lookup), patch.object(unipile, 'request', upstream), \
+         patch.object(unipile, 'uses_v2', return_value=True):
+        response = client.post(f'/app/prospecting/campaigns/{campaign_id}/invitations', data={
+            'csrf': 'test-csrf', 'slugs': ['new', 'existing', 'connected'], 'note': 'Bonjour',
+        }, follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers['location'].endswith('result=invitations_processed')
+    upstream.assert_awaited_once_with('POST', 'acc_example/users/me/relation-requests',
+                                      json={'user_id': 'ACoNew', 'message': 'Bonjour'})
+    assert any(call.args[1:] == ('acc_example', 'ACoNew', 'invited') for call in conn.execute.await_args_list)
+    assert "'connected'" in conn.execute.await_args.args[0]
+
+
 def test_missing_search_photo_is_fetched_from_the_full_linkedin_profile():
     campaign_id = uuid4()
     user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
@@ -67,6 +118,24 @@ def test_search_keeps_linkedin_results_when_both_ai_steps_fail():
     assert first_row[-1] == first['public_picture_url']
     assert state.await_args_list[-2].kwargs['profiles'][0][-2:] == ('Bonjour, échangeons sur votre équipe IA.', '')
     assert state.await_args.kwargs == {'status': 'done', 'result': 'matches_partial_hooks'}
+
+
+def test_empty_automatic_search_retries_individual_job_titles():
+    job = {'id': uuid4(), 'target': 'Maire et adjoint et agent municipal',
+           'unipile_account_id': 'acc_example', 'search_keywords': ''}
+    search = AsyncMock(side_effect=[
+        {'data': []}, {'data': []},
+        {'data': [{'type': 'individual', 'public_identifier': 'adjoint-exemple'}]},
+    ])
+    state = AsyncMock(return_value=True)
+    with patch.object(prospecting_cron, 'set_search_state', state), \
+         patch.object(unipile, 'search_contacts', search), \
+         patch.object(prospecting.ai, 'prospecting_keywords', AsyncMock(return_value='"maire" OR "adjoint au maire"')), \
+         patch.object(prospecting_cron, 'analyse_contacts', AsyncMock(return_value=({}, {0: 'Bonjour'}))):
+        asyncio.run(prospecting_cron.search_campaign(job))
+
+    assert [call.args[1] for call in search.await_args_list] == ['"maire" OR "adjoint au maire"', 'maire', 'adjoint au maire']
+    assert state.await_args.kwargs == {'status': 'done', 'result': 'matches_ready'}
 
 
 def test_v2_links_an_existing_linkedin_account_with_the_server_key():
@@ -177,6 +246,7 @@ def test_send_is_scoped_to_the_active_account_and_deduplicates_the_same_submissi
         (None, 'ACoFirst'), (None, 'ACoSecond'),
     ]
     assert [call.args[-1] for call in conn.execute.await_args_list] == ['sent', 'unknown']
+    assert conn.execute.await_args.args[2:] == ('send_request', 504, 'unknown')
 
 
 def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_sent():
@@ -249,10 +319,14 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         drafted = client.post(base + '/draft-messages', data={**form, 'slugs': 'marie-test'}, follow_redirects=False)
         assert 'result=message_drafts_ready' in drafted.headers['location']
         brief = client.post('/app/prospecting/campaigns/draft', data={
-            **form, 'target': campaign['target'], 'goal': campaign['goal'], 'offer': campaign['offer'],
+            **form, 'target': campaign['target'],
         })
         assert brief.status_code == 200
         assert 'Workflow assessment' in brief.text
+        campaign_draft.assert_awaited_once()
+        assert campaign_draft.await_args.args[0] == {
+            'name': '', 'target': campaign['target'], 'goal': '', 'offer': '',
+        }
         saved = client.post(base + '/save-message', data={**form, 'single': 'jean-test', 'message:jean-test': 'Edited opening'},
                             follow_redirects=False)
         assert 'result=message_saved' in saved.headers['location']

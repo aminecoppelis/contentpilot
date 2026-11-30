@@ -113,11 +113,16 @@ async def contact_photo(campaign_id: UUID, slug: str, user=Depends(require_admin
 async def campaign_statistics(conn, user, campaign_id=None):
     return await conn.fetch('''SELECT c.id, c.name, c.search_status, c.search_progress, c.search_result,
         count(p.profile_slug)::int AS found, count(p.added_at)::int AS added,
+        count(*) FILTER (WHERE p.added_at IS NOT NULL AND invitation.status='invited')::int AS invited,
+        count(*) FILTER (WHERE p.added_at IS NOT NULL AND invitation.status='connected')::int AS connected,
         count(*) FILTER (WHERE delivery.status='sent')::int AS sent,
         count(*) FILTER (WHERE delivery.status='failed')::int AS failed,
         count(*) FILTER (WHERE delivery.status IN ('pending','unknown'))::int AS review
         FROM public.linkedin_prospecting_campaigns c
         LEFT JOIN public.linkedin_prospecting_contacts p ON p.campaign_id=c.id
+        LEFT JOIN public.linkedin_prospecting_accounts a ON a.user_id=c.user_id AND a.workspace_id=c.workspace_id
+        LEFT JOIN public.linkedin_prospecting_invitations invitation
+            ON invitation.provider_id=p.provider_id AND invitation.account_id=a.unipile_account_id
         LEFT JOIN LATERAL (SELECT m.status FROM public.linkedin_prospecting_messages m
             WHERE m.campaign_id=p.campaign_id AND m.profile_slug=p.profile_slug
             ORDER BY m.created_at DESC LIMIT 1) delivery ON true
@@ -146,22 +151,30 @@ async def render_page(request, user, result, campaign_id=None, brief=None, view=
         account = await connected_account(conn, user)
         campaigns = await campaign_statistics(conn, user, campaign_id) if view != 'new' else []
         campaign = await owned_campaign(conn, user, campaign_id) if campaign_id else None
-        contacts = await conn.fetch('''SELECT c.*, delivery.status
+        contacts = await conn.fetch('''SELECT c.*, delivery.status, invitation.status AS invitation_status
             FROM public.linkedin_prospecting_contacts c LEFT JOIN LATERAL (
               SELECT status FROM public.linkedin_prospecting_messages m
               WHERE m.campaign_id=c.campaign_id AND m.profile_slug=c.profile_slug
               ORDER BY created_at DESC LIMIT 1
-            ) delivery ON true WHERE c.campaign_id=$1 ORDER BY relevance DESC, display_name, profile_slug''',
-            campaign_id) if campaign else []
-        history = await conn.fetch('''SELECT profile_slug, status, created_at FROM public.linkedin_prospecting_messages
-            WHERE user_id=$1::uuid AND workspace_id=$2::uuid AND campaign_id IS NOT DISTINCT FROM $3::uuid
-            ORDER BY created_at DESC LIMIT 20''', user.id, user.active_workspace_id, campaign_id)
+            ) delivery ON true
+            LEFT JOIN public.linkedin_prospecting_invitations invitation
+                ON invitation.provider_id=c.provider_id AND invitation.account_id=$2
+            WHERE c.campaign_id=$1 ORDER BY relevance DESC, display_name, profile_slug''',
+            campaign_id, account['unipile_account_id'] if account else None) if campaign else []
+        history = await conn.fetch('''SELECT m.profile_slug, m.status, m.created_at, m.failure_reason,
+            m.upstream_status, c.display_name
+            FROM public.linkedin_prospecting_messages m
+            LEFT JOIN public.linkedin_prospecting_contacts c
+                ON c.campaign_id=m.campaign_id AND c.profile_slug=m.profile_slug
+            WHERE m.user_id=$1::uuid AND m.workspace_id=$2::uuid AND m.campaign_id IS NOT DISTINCT FROM $3::uuid
+            ORDER BY m.created_at DESC LIMIT 20''', user.id, user.active_workspace_id, campaign_id)
     return templates.TemplateResponse(request, 'prospecting.html', {
         'auth_user': user, 'active_nav': 'prospecting', 'account': account, 'history': history,
         'configured': bool(unipile.api_origin()), 'unipile_v2': unipile.uses_v2(),
         'csrf': form_token(request, user), 'submission_id': uuid4(),
         'result': result, 'max_recipients': MAX_RECIPIENTS,
         'campaigns': campaigns, 'campaign': campaign, 'contacts': contacts,
+        'is_opaque_linkedin_id': unipile.is_opaque_linkedin_id,
         'brief': brief or {},
         'view': view,
     }, headers={'Cache-Control': 'no-store'})
@@ -172,8 +185,8 @@ async def draft_campaign(request: Request, csrf: str = Form(), name: str = Form(
                          offer: str = Form(default='', max_length=1200), user=Depends(require_admin)):
     check_form(request, user, csrf)
     brief = {'name': name.strip(), 'target': target.strip(), 'goal': goal.strip(), 'offer': offer.strip()}
-    if not all(brief[key] for key in ('target', 'goal', 'offer')):
-        return await render_page(request, user, 'brief_required', brief=brief, view='new')
+    if not brief['target']:
+        return await render_page(request, user, 'draft_target_required', brief=brief, view='new')
     try:
         draft = await asyncio.wait_for(ai.draft_prospecting_campaign(brief, resolve_locale(request)), timeout=45)
     except (ai.AIGenerationError, httpx.HTTPError, asyncio.TimeoutError):
@@ -468,10 +481,10 @@ async def send(request: Request, csrf: str = Form(), submission_id: UUID = Form(
 
 @router.post('/prospecting/campaigns/{campaign_id}/send')
 async def send_campaign(request: Request, campaign_id: UUID, csrf: str = Form(), submission_id: UUID = Form(),
-                        slugs: list[str] = Form(default=[]),
+                        slugs: list[str] = Form(default=[]), single: str = Form(default=''),
                         user=Depends(require_admin)):
     check_form(request, user, csrf)
-    slugs = list(dict.fromkeys(slugs))
+    slugs = [single] if single else list(dict.fromkeys(slugs))
     if not slugs:
         return notice('pick_contacts', campaign_id)
     if len(slugs) > MAX_RECIPIENTS:
@@ -490,6 +503,111 @@ async def send_campaign(request: Request, campaign_id: UUID, csrf: str = Form(),
     if len(eligible) != len(slugs):
         return notice('pick_contacts', campaign_id)
     return await send_batch(user, submission_id, slugs, messages, campaign_id)
+
+
+@router.post('/prospecting/campaigns/{campaign_id}/import-contacts')
+async def import_contacts(request: Request, campaign_id: UUID, csrf: str = Form(),
+                          profiles: str = Form(max_length=5000), user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    try:
+        slugs = list(dict.fromkeys(unipile.profile_slug(value) for value in profiles.split()))
+    except ValueError:
+        return notice('import_invalid', campaign_id)
+    if not slugs or len(slugs) > MAX_RECIPIENTS:
+        return notice('import_invalid', campaign_id)
+    async with get_pool().acquire() as conn:
+        await owned_campaign(conn, user, campaign_id)
+        account = await connected_account(conn, user)
+    if not account:
+        return notice('not_connected', campaign_id)
+    imported = 0
+    for slug in slugs:
+        try:
+            profile = await unipile.get_profile(account['unipile_account_id'], slug)
+        except unipile.UnipileError:
+            continue
+        provider_id = unipile.linkedin_provider_id(profile)
+        if not provider_id:
+            continue
+        name = profile.get('display_name') or profile.get('name') or ' '.join(
+            str(profile.get(key) or '') for key in ('first_name', 'last_name')
+        ).strip()
+        async with get_pool().acquire() as conn:
+            await conn.execute('''INSERT INTO public.linkedin_prospecting_contacts
+                (campaign_id, profile_slug, display_name, headline, location, reason, relevance,
+                 added_at, photo_url, provider_id)
+                VALUES ($1,$2,$3,$4,$5,'',0,now(),$6,$7)
+                ON CONFLICT (campaign_id, profile_slug) DO UPDATE
+                SET added_at=coalesce(linkedin_prospecting_contacts.added_at, now()), provider_id=excluded.provider_id''',
+                campaign_id, slug, str(name or slug)[:220], str(profile.get('headline') or profile.get('description') or '')[:500],
+                str(profile.get('location') or '')[:220], unipile.linkedin_photo(profile), provider_id)
+        imported += 1
+    return notice('import_done' if imported == len(slugs) else 'import_incomplete', campaign_id)
+
+
+@router.post('/prospecting/campaigns/{campaign_id}/invitations')
+async def campaign_invitations(request: Request, campaign_id: UUID, csrf: str = Form(),
+                               slugs: list[str] = Form(default=[]), single: str = Form(default=''),
+                               note: str = Form(default='', max_length=300), refresh: bool = False,
+                               user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    selected = [single] if single else list(dict.fromkeys(slugs))
+    if not selected:
+        return notice('pick_contacts', campaign_id)
+    if len(selected) > MAX_RECIPIENTS:
+        return notice('too_many_profiles', campaign_id)
+    async with get_pool().acquire() as conn:
+        await owned_campaign(conn, user, campaign_id)
+        eligible = await conn.fetch('''SELECT profile_slug FROM public.linkedin_prospecting_contacts
+            WHERE campaign_id=$1 AND added_at IS NOT NULL AND profile_slug=ANY($2::text[])''', campaign_id, selected)
+        account = await connected_account(conn, user)
+    if len(eligible) != len(selected):
+        return notice('pick_contacts', campaign_id)
+    if not account:
+        return notice('not_connected', campaign_id)
+    failures = 0
+    for slug in selected:
+        if not await process_invitation(account['unipile_account_id'], campaign_id, slug, note.strip(), refresh):
+            failures += 1
+    return notice('invitations_incomplete' if failures else 'invitations_processed', campaign_id)
+
+
+async def process_invitation(account_id, campaign_id, slug, note, refresh):
+    if unipile.is_opaque_linkedin_id(slug):
+        return False
+    try:
+        profile = await unipile.get_profile(account_id, slug)
+    except unipile.UnipileError:
+        return False
+    provider_id = unipile.linkedin_provider_id(profile)
+    if not provider_id:
+        return False
+    connected = unipile.linkedin_connected(profile)
+    async with get_pool().acquire() as conn, conn.transaction():
+        await conn.execute('''UPDATE public.linkedin_prospecting_contacts SET provider_id=$3
+            WHERE campaign_id=$1 AND profile_slug=$2''', campaign_id, slug, provider_id)
+        if connected:
+            await conn.execute('''INSERT INTO public.linkedin_prospecting_invitations (account_id,provider_id,status)
+                VALUES ($1,$2,'connected') ON CONFLICT (account_id,provider_id)
+                DO UPDATE SET status='connected', updated_at=now()''', account_id, provider_id)
+            return True
+        if refresh:
+            return True
+        reserved = await conn.fetchval('''INSERT INTO public.linkedin_prospecting_invitations (account_id,provider_id,status)
+            VALUES ($1,$2,'sending') ON CONFLICT (account_id,provider_id)
+            DO UPDATE SET status='sending', updated_at=now()
+            WHERE linkedin_prospecting_invitations.status='failed' RETURNING true''', account_id, provider_id)
+    if not reserved:
+        return True
+    try:
+        await unipile.send_invitation(account_id, provider_id, note)
+        status = 'invited'
+    except unipile.UnipileError as exc:
+        status = 'failed' if exc.status in (400, 401, 403, 404, 422, 429) else 'unknown'
+    async with get_pool().acquire() as conn:
+        await conn.execute('''UPDATE public.linkedin_prospecting_invitations SET status=$3, updated_at=now()
+            WHERE account_id=$1 AND provider_id=$2 AND status='sending' ''', account_id, provider_id, status)
+    return status == 'invited'
 
 
 async def send_batch(user, submission_id, slugs, message, campaign_id=None):
@@ -513,23 +631,27 @@ async def send_batch(user, submission_id, slugs, message, campaign_id=None):
         if not inserted:
             continue
         processed = True
-        status = await send_to_profile(account['unipile_account_id'], slug, text)
+        status, reason, upstream_status = await send_to_profile(account['unipile_account_id'], slug, text)
         async with get_pool().acquire() as conn:
-            await conn.execute('''UPDATE public.linkedin_prospecting_messages SET status=$2 WHERE submission_id=$1''',
-                               recipient_submission, status)
+            await conn.execute('''UPDATE public.linkedin_prospecting_messages
+                SET failure_reason=$2, upstream_status=$3, status=$4 WHERE submission_id=$1''',
+                recipient_submission, reason, upstream_status, status)
     return notice('batch_processed' if processed else 'already_submitted', campaign_id)
 
 
 async def send_to_profile(account_id, slug, message):
+    if unipile.is_opaque_linkedin_id(slug):
+        return 'failed', 'invalid_profile', None
     try:
         profile = await unipile.get_profile(account_id, slug)
-    except unipile.UnipileError:
-        return 'failed'
-    provider_id = profile.get('provider_id') or profile.get('id')
-    if not isinstance(provider_id, str) or not provider_id.startswith(('ACo', 'ADo')):
-        return 'failed'
+    except unipile.UnipileError as exc:
+        return 'failed', 'profile_lookup', exc.status
+    provider_id = unipile.linkedin_provider_id(profile)
+    if not provider_id:
+        return 'failed', 'invalid_profile', None
     try:
         sent = await unipile.send_message(account_id, provider_id, message)
     except unipile.UnipileError as exc:
-        return 'failed' if exc.status in (400, 401, 403, 404, 409, 422, 429) else 'unknown'
-    return 'sent' if sent.get('message_id') else 'unknown'
+        status = 'failed' if exc.status in (400, 401, 403, 404, 409, 422, 429) else 'unknown'
+        return status, 'send_request', exc.status
+    return ('sent', None, None) if sent.get('message_id') else ('unknown', 'missing_confirmation', None)

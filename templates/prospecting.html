@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ t('prospecting.nav') }} · {{ t('app.name') }}{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=5"><script src="/static/js/prospecting.js?v=4" defer></script>{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=5"><script src="/static/js/prospecting.js?v=5" defer></script>{% endblock %}
 {% block content %}
 <div class="prospectingPage prospectingPage--{{ view }}">
 <section class="hero">
@@ -11,6 +11,7 @@
 </section>
 
 {% set notices = ['configuration', 'connecting', 'connect_failed', 'disconnect_failed', 'disconnected', 'too_many_profiles', 'message_required', 'not_connected', 'already_submitted', 'batch_processed', 'campaign_required', 'campaign_created', 'search_queued', 'contacts_added', 'pick_contacts', 'account_id_invalid', 'attach_failed', 'attached', 'account_already_linked', 'brief_required', 'draft_failed', 'campaign_draft_ready', 'message_drafts_ready', 'personalized_messages_required', 'brief_saved', 'message_saved', 'message_unavailable'] %}
+{% set notices = notices + ['import_invalid', 'import_done', 'import_incomplete', 'invitations_processed', 'invitations_incomplete', 'draft_target_required'] %}
 {% if result in notices and (result != 'connecting' or not account) and (result != 'search_queued' or campaign.search_status in ['queued', 'running']) %}
 <p class="card prospectingCard" role="status">
   {{ t('prospecting.result.' ~ result, count=max_recipients) }}
@@ -36,8 +37,15 @@
   <ul class="prospectingHistory">
   {% for item in history %}
     <li>
-      <a href="https://www.linkedin.com/in/{{ item.profile_slug|urlencode }}" dir="ltr" target="_blank" rel="noopener noreferrer">{{ item.profile_slug }}</a>
+      {% if is_opaque_linkedin_id(item.profile_slug) %}
+      <span>{{ item.display_name or t('prospecting.delivery_reason.invalid_profile') }}</span>
+      {% else %}
+      <a href="https://www.linkedin.com/in/{{ item.profile_slug|urlencode }}" target="_blank" rel="noopener noreferrer">{{ item.display_name or item.profile_slug }}</a>
+      {% endif %}
       <span>{{ t('prospecting.status.' ~ item.status) }}</span>
+      {% if item.failure_reason %}
+      <small>{{ t('prospecting.delivery_reason.' ~ item.failure_reason) }}{% if item.upstream_status %} (HTTP {{ item.upstream_status }}){% endif %}</small>
+      {% endif %}
       <time datetime="{{ item.created_at.isoformat() }}">{{ item.created_at.strftime('%Y-%m-%d') }}</time>
     </li>
   {% endfor %}

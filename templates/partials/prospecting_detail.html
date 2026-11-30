@@ -30,6 +30,15 @@
     <button class="btn btn-primary" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('prospecting.search') }}</button>
     <span role="status" data-prospecting-progress hidden>{{ t('prospecting.search_progress') }}</span>
   </form>
+  <details>
+    <summary>{{ t('prospecting.import') }}</summary>
+    <form method="post" class="prospectingForm" action="/app/prospecting/campaigns/{{ campaign.id }}/import-contacts">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="prospecting-profile-links">{{ t('prospecting.import_hint', count=max_recipients) }}</label>
+      <textarea id="prospecting-profile-links" name="profiles" rows="3" maxlength="5000" required></textarea>
+      <button class="btn" type="submit">{{ t('prospecting.import') }}</button>
+    </form>
+  </details>
   {% elif configured %}<p>{{ t('prospecting.search_requires_account') }}</p>
   {% else %}<p>{{ t('prospecting.result.configuration') }}</p>{% endif %}
 </section>
@@ -48,7 +57,7 @@
         <tbody>
           {% for contact in rows %}
           <tr>
-            <td><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}" {% if added and (not account or not configured or contact.status in ['pending', 'sent', 'unknown']) %}disabled{% endif %}></td>
+            <td><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}" {% if added and (not account or not configured) %}disabled{% endif %}></td>
             <td>
               <div class="prospectingProfile">
                 <span class="prospectingAvatar" aria-hidden="true">
@@ -57,18 +66,36 @@
                   <img src="{{ contact.photo_url or photo_endpoint }}" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer" data-prospecting-avatar data-photo-fallback="{{ photo_endpoint }}">
                 </span>
                 <div>
+                  {% if is_opaque_linkedin_id(contact.profile_slug) %}
+                  <span>{{ contact.display_name }}</span>
+                  <small>{{ t('prospecting.delivery_reason.invalid_profile') }}</small>
+                  {% else %}
                   <a href="https://www.linkedin.com/in/{{ contact.profile_slug|urlencode }}" target="_blank" rel="noopener noreferrer">{{ contact.display_name }}</a>
+                  {% endif %}
                   <div>{{ contact.headline }}</div><small>{{ contact.location }}</small>
                 </div>
               </div>
             </td>
             <td>{% if contact.reason %}<strong>{{ contact.relevance }}/100</strong><div>{{ contact.reason }}</div>{% else %}{{ t('prospecting.unranked') }}{% endif %}</td>
-            {% if added %}<td>{{ t('prospecting.status.' ~ (contact.status or 'new')) }}</td>{% endif %}
+            {% if added %}
+            <td>
+              <div>{{ t('prospecting.invitation.label') }} · {{ t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) }}</div>
+              <div>{{ t('prospecting.personalized_message') }} · {{ t('prospecting.status.' ~ (contact.status or 'new')) }}</div>
+            </td>
+            {% endif %}
             {% set locked = contact.status in ['pending', 'sent', 'unknown'] %}
             <td class="prospectingHook"><textarea name="message:{{ contact.profile_slug }}" rows="5" maxlength="3000" aria-label="{{ t('prospecting.personalized_message') }} · {{ contact.display_name }}" placeholder="{{ t('prospecting.hook_pending') }}" {% if locked %}readonly{% endif %}>{{ contact.draft_message|default('') }}</textarea></td>
             <td class="prospectingRowActions">
               {% if not locked %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/save-message">{{ t('prospecting.save_message') }}</button>{% endif %}
               {% if not added %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.add_one') }}</button>{% endif %}
+              {% if added and account and configured %}
+              {% if contact.invitation_status in [none, 'failed'] %}
+              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations">{{ t('prospecting.invitation.send_one') }}</button>
+              {% endif %}
+              {% if not locked %}
+              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.send_one') }}</button>
+              {% endif %}
+              {% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -77,7 +104,12 @@
     </div>
     {% if added and account and configured %}
     <p>{{ t('prospecting.campaign_message_hint', count=max_recipients) }}</p>
+    <label for="prospecting-invitation-note">{{ t('prospecting.invitation.note') }}</label>
+    <textarea id="prospecting-invitation-note" name="note" rows="2" maxlength="300" aria-describedby="prospecting-invitation-help"></textarea>
+    <p id="prospecting-invitation-help">{{ t('prospecting.invitation.hint', count=max_recipients) }}</p>
     <div class="prospectingActions">
+      <button class="btn" type="submit" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations">{{ t('prospecting.invitation.send_selected') }}</button>
+      <button class="btn" type="submit" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations?refresh=true">{{ t('prospecting.invitation.refresh') }}</button>
       <button class="btn" type="submit" formaction="/app/prospecting/campaigns/{{ campaign.id }}/draft-messages">{{ t('prospecting.draft_messages') }}</button>
       <button class="btn btn-primary" type="submit">{{ t('prospecting.send') }}</button>
     </div>

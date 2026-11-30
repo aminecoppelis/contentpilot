@@ -29,7 +29,8 @@ def real_profiles(data):
         try:
             slug = unipile.profile_slug(url if isinstance(url, str) else '').casefold()
         except ValueError:
-            if not isinstance(identifier, str) or not re.fullmatch(r'[\w-]{1,160}', identifier):
+            if (not isinstance(identifier, str) or not re.fullmatch(r'[\w-]{1,160}', identifier)
+                    or unipile.is_opaque_linkedin_id(identifier)):
                 continue
             slug = identifier.casefold()
         specifics = item.get('specifics') or {}
@@ -107,14 +108,20 @@ async def search_campaign(job):
         await set_search_state(job, 0, status='failed', result='not_connected')
         return
     keywords = job['search_keywords']
+    alternatives = []
     if not keywords:
         try:
             keywords = await asyncio.wait_for(ai.prospecting_keywords(job['target']), timeout=8)
         except AI_ERRORS:
             keywords = job['target'][:220]
+        roles = [part.strip(' "()') for part in re.split(
+            r'\s+(?:OR|OU|et|and)\s+|[,;\n]+', keywords, flags=re.IGNORECASE
+        )]
+        alternatives = list(dict.fromkeys(role for role in roles if role and role != keywords))[:2]
     if not await set_search_state(job, 15):
         return
     cursor, seen, incomplete = None, set(), False
+    unusable = False
     for page in range(MAX_PAGES):
         try:
             data = await asyncio.wait_for(unipile.search_contacts(job['unipile_account_id'], keywords, cursor=cursor), timeout=22)
@@ -127,7 +134,9 @@ async def search_campaign(job):
         if not isinstance(data.get('items'), list) and not isinstance(data.get('data'), list):
             await set_search_state(job, 100 if seen else 0, status='done' if seen else 'failed', result='search_unusable')
             return
-        profiles = [(slug, fields) for slug, fields in real_profiles(data) if slug not in seen]
+        matches = real_profiles(data)
+        unusable |= not matches and bool(data.get('items') or data.get('data'))
+        profiles = [(slug, fields) for slug, fields in matches if slug not in seen]
         if profiles:
             seen.update(slug for slug, _ in profiles)
             if not await set_search_state(job, 25 + page * 25, profiles=contact_rows(job, profiles)):
@@ -138,9 +147,15 @@ async def search_campaign(job):
                 return
         next_cursor = data.get('next_cursor') or data.get('cursor')
         if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
+            if not seen and alternatives:
+                keywords, cursor = alternatives.pop(0), None
+                continue
             break
         cursor = next_cursor
     result = ('matches_partial_hooks' if incomplete else 'matches_ready') if seen else 'no_matches'
+    if not seen and unusable:
+        await set_search_state(job, 0, status='failed', result='search_unusable')
+        return
     await set_search_state(job, 100, status='done', result=result)
 
 

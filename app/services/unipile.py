@@ -37,6 +37,10 @@ def uses_v2() -> bool:
     return api_origin() == V2_ORIGIN
 
 
+def is_opaque_linkedin_id(value: str) -> bool:
+    return bool(re.fullmatch(r'(?:ACoAA|ADoAA)[A-Za-z0-9_-]{23,155}', value, re.IGNORECASE))
+
+
 def profile_slug(value: str) -> str:
     try:
         parts = urlsplit(value.strip())
@@ -44,7 +48,7 @@ def profile_slug(value: str) -> str:
     except ValueError:
         raise ValueError('invalid LinkedIn URL') from None
     if (parts.scheme != 'https' or parts.netloc.lower() not in ('linkedin.com', 'www.linkedin.com')
-            or not match or not re.fullmatch(r'[\w-]{1,160}', match[1])):
+            or not match or not re.fullmatch(r'[\w-]{1,160}', match[1]) or is_opaque_linkedin_id(match[1])):
         raise ValueError('invalid LinkedIn URL')
     return match[1]
 
@@ -74,10 +78,10 @@ async def search_contacts(account_id: str, keywords: str, *, cursor: str | None 
     pagination = {'cursor': cursor} if cursor else {}
     if uses_v2():
         return await request('POST', f'{account_id}/linkedin/search/people',
-                             params=pagination, json={'keywords': keywords, 'network_distance': [1]})
+                             params=pagination, json={'keywords': keywords, 'network_distance': [1, 2, 3]})
     return await request('POST', 'linkedin/search', params={'account_id': account_id, 'limit': 10, **pagination},
                          json={'api': 'classic', 'category': 'people', 'keywords': keywords,
-                               'network_distance': [1]})
+                               'network_distance': [1, 2, 3]})
 
 
 async def get_profile(account_id: str, slug: str) -> dict:
@@ -113,3 +117,25 @@ async def send_message(account_id: str, provider_id: str, message: str) -> dict:
     return await request('POST', 'chats', files={
         'account_id': (None, account_id), 'attendees_ids': (None, provider_id), 'text': (None, message),
     })
+
+
+def linkedin_provider_id(profile: dict) -> str | None:
+    value = profile.get('provider_id') or profile.get('id')
+    return value if isinstance(value, str) and re.fullmatch(r'(?:ACo|ADo)[A-Za-z0-9_-]{1,157}', value) else None
+
+
+def linkedin_connected(profile: dict) -> bool:
+    specifics = profile.get('specifics') or {}
+    linkedin = specifics.get('linkedin', specifics) if isinstance(specifics, dict) else {}
+    return any(
+        source.get('is_mutual_contact') is True or source.get('network_distance') in (1, '1', 'FIRST_DEGREE')
+        for source in (profile, linkedin) if isinstance(source, dict)
+    )
+
+
+async def send_invitation(account_id: str, provider_id: str, note: str) -> None:
+    payload = {'message': note} if note else {}
+    if uses_v2():
+        await request('POST', f'{account_id}/users/me/relation-requests', json={'user_id': provider_id, **payload})
+    else:
+        await request('POST', 'users/invite', json={'account_id': account_id, 'provider_id': provider_id, **payload})

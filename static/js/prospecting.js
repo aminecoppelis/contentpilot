@@ -14,6 +14,17 @@
   let latest = new Map();
   let edited = false;
 
+  const brief = document.querySelector('[data-prospecting-brief]');
+  if (brief) {
+    const draft = brief.querySelector('[data-draft-button]');
+    const progress = brief.querySelector('[data-draft-progress]');
+    brief.addEventListener('submit', event => {
+      if (!progress.hidden) event.preventDefault();
+      else if (event.submitter === draft) progress.hidden = false;
+    });
+    window.addEventListener('pageshow', () => { progress.hidden = true; });
+  }
+
   document.querySelector('[data-select-prospects]')?.addEventListener('click', event => {
     const boxes = [...event.currentTarget.form.querySelectorAll('input[name="slugs"]:not(:disabled)')];
     const select = boxes.some(box => !box.checked);
