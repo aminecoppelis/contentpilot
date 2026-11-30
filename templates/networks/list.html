@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Mes réseaux · Post Generator{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=32-buffer-guide">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=33-buffer-scroll">{% endblock %}
 {% block content %}
 <section class="hero">
   <div>
@@ -95,6 +95,7 @@
       </div>
       <button type="button" class="bufferModalClose" aria-label="{{ t('common.close') }}" onclick="window.closeBufferModal();return false">×</button>
     </div>
+    <div class="bufferModalBody">
     <div class="bufferConnectGuide">
       <div class="bufferGuideTitle"><span aria-hidden="true">?</span><div><b>{{ t('net.buffer_guide.title') }}</b><small>{{ t('net.buffer_guide.intro') }}</small></div></div>
       <ol>
@@ -129,11 +130,12 @@
                placeholder="{{ t('net.buffer_modal.internal_name_placeholder') }}">
         <small id="bufferDisplayNameHint" class="bufferNameHint">{{ t('net.buffer_modal.internal_name_hint') }}</small>
       </fieldset>
-      <div class="bufferActions">
-        <button type="button" class="bufferCancel" onclick="window.closeBufferModal();return false">{{ t('common.cancel') }}</button>
-        <button id="bufferSaveBtn" type="submit" class="bufferSave" hidden disabled>{{ t('net.buffer_modal.submit') }}</button>
-      </div>
     </form>
+    </div>
+    <div class="bufferActions">
+      <button type="button" class="bufferCancel" onclick="window.closeBufferModal();return false">{{ t('common.cancel') }}</button>
+      <button id="bufferSaveBtn" type="submit" form="bufferForm" class="bufferSave" hidden disabled>{{ t('net.buffer_modal.submit') }}</button>
+    </div>
   </div>
 </div>
 <div id="networkToast" class="toast"></div>

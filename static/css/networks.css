@@ -62,6 +62,10 @@
   padding:0 12px;font:inherit;font-size:14px}
 .shareModalActions,.bufferActions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
 .bufferModalTop{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.bufferModal{display:flex;flex-direction:column;max-height:100%;padding:0;box-sizing:border-box;overflow:hidden}
+.bufferModal .bufferModalTop,.bufferModal .bufferActions{flex-shrink:0;padding:14px 20px}
+.bufferModalBody{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 20px 12px}
+.bufferModal .bufferActions{margin:0;flex-wrap:wrap;border-top:1px solid var(--line,#e2e8f0);background:inherit}
 .bufferModalClose{border:1px solid var(--line);background:#fff;width:36px;height:36px;border-radius:11px;
   font-size:20px;cursor:pointer;color:#475569;flex:0 0 auto}
 .bufferHelp{margin-top:12px;color:var(--muted);font-size:12px;line-height:1.5}
