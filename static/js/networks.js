@@ -214,16 +214,31 @@
 
   /* --- Modale Buffer --- */
   var bufferPicker=document.getElementById('bufferChannelPicker');
+  var bufferChannelStep=document.getElementById('bufferChannelStep');
+  var bufferSave=document.getElementById('bufferSaveBtn');
   var bufferKey=document.getElementById('bufferApiKey');
   var bufferLoad=document.getElementById('bufferLoadChannels');
   var bufferLookup, bufferOriginalChannel, bufferOriginalName, bufferAutomaticName;
 
+  function addBufferChannel(channel,selected){
+    var label=document.createElement('label');
+    var radio=document.createElement('input');
+    radio.type='radio';radio.name='buffer_channel_choice';radio.value=channel.id;radio.checked=selected;
+    radio.dataset.channelName=channel.name;
+    var text=document.createElement('span');
+    text.textContent=[channel.name,channel.service,channel.organization].filter(Boolean).join(' · ');
+    label.append(radio,text);bufferPicker.appendChild(label);
+    return radio;
+  }
+
   function resetBufferChannels(){
     if(bufferLookup){bufferLookup.abort();bufferLookup=null;}
     bufferLoad.disabled=false;
-    bufferPicker.replaceChildren(new Option(window.t('js.net.buffer_choose_channel'),''));
-    if(bufferOriginalChannel)bufferPicker.add(new Option(bufferOriginalName,bufferOriginalChannel,true,true));
-    document.getElementById('bufferChannelId').value=bufferPicker.value;
+    bufferPicker.replaceChildren();
+    if(bufferOriginalChannel)addBufferChannel({id:bufferOriginalChannel,name:bufferOriginalName},true);
+    bufferChannelStep.hidden=!bufferOriginalChannel;
+    document.getElementById('bufferChannelId').value=bufferOriginalChannel;
+    bufferSave.disabled=!bufferOriginalChannel;
   }
 
   if(bufferPicker){
@@ -231,11 +246,13 @@
       resetBufferChannels();
       document.getElementById('bufferFormStatus').textContent='';
     });
-    bufferPicker.addEventListener('change',function(){
-      document.getElementById('bufferChannelId').value=bufferPicker.value;
+    bufferPicker.addEventListener('change',function(event){
+      var selected=event.target;
+      if(!selected.matches('input[type="radio"]')||!selected.checked)return;
+      document.getElementById('bufferChannelId').value=selected.value;
+      bufferSave.disabled=false;
       var name=document.getElementById('bufferDisplayName');
-      var selected=bufferPicker.selectedOptions[0];
-      if(selected&&selected.dataset.channelName&&(!name.value||name.value===bufferAutomaticName)){
+      if(selected.dataset.channelName&&(!name.value||name.value===bufferAutomaticName)){
         bufferAutomaticName=selected.dataset.channelName.slice(0,120);
         name.value=bufferAutomaticName;
       }
@@ -253,19 +270,15 @@
         var data=await response.json();
         if(!response.ok||!data.success)throw new Error('Buffer discovery failed');
         if(bufferLookup!==controller)return;
-        var groups=new Map();
         data.channels.forEach(function(channel){
           if(channel.id===bufferOriginalChannel)return;
-          var label=channel.organization||'Buffer';
-          if(!groups.has(label)){
-            var group=document.createElement('optgroup');group.label=label;
-            bufferPicker.appendChild(group);groups.set(label,group);
-          }
-          var option=new Option(channel.service?channel.name+' · '+channel.service:channel.name,channel.id);
-          option.dataset.channelName=channel.name;groups.get(label).appendChild(option);
+          var single=!bufferOriginalChannel&&data.channels.length===1;
+          var radio=addBufferChannel(channel,single);
+          if(single)radio.dispatchEvent(new Event('change',{bubbles:true}));
         });
-        if(!bufferOriginalChannel&&data.channels.length===1){
-          bufferPicker.value=data.channels[0].id;bufferPicker.dispatchEvent(new Event('change'));
+        if(data.channels.length){
+          bufferChannelStep.hidden=false;
+          bufferPicker.querySelector('input:checked, input[type="radio"]')?.focus();
         }
         status.textContent=window.t(data.partial?'js.net.buffer_channels_partial':
           (data.channels.length?'js.net.buffer_channels_ready':'js.net.buffer_no_channels'));

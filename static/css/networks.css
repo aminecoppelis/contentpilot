@@ -66,6 +66,14 @@
   font-size:20px;cursor:pointer;color:#475569;flex:0 0 auto}
 .bufferHelp{margin-top:12px;color:var(--muted);font-size:12px;line-height:1.5}
 .bufferNameHint{display:inline-block;margin-top:6px;padding:4px 10px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:12px;font-weight:600;line-height:1.45}
+.bufferStep{min-width:0;margin:12px 0 0;padding:12px 14px;border:1px solid var(--line,#cbd5e1);border-radius:14px}
+.bufferStep legend{padding-inline:6px;font-weight:700}
+.bufferStep .bufferHelp{margin-top:0}
+.bufferStep #bufferLoadChannels{margin-top:10px}
+.bufferChannelChoices{display:grid;gap:6px;max-height:14rem;overflow:auto}
+.bufferChannelChoices label{display:flex;align-items:center;gap:10px;margin:0;padding:8px 10px;border:1px solid var(--line,#cbd5e1);border-radius:10px;cursor:pointer}
+.bufferChannelChoices label:has(input:checked){border-color:var(--brand,#2563eb)}
+.bufferChannelChoices input[type=radio]{width:auto;min-height:0;margin:0;accent-color:var(--brand,#2563eb)}
 .bufferStatus{margin-top:12px;font-size:13px;font-weight:800;min-height:18px}
 .bufferStatus.error{color:#991b1b}
 .bufferStatus.success{color:#047857}

@@ -1,4 +1,8 @@
 {
+  "net.buffer_modal.step_key": "Trouver vos canaux",
+  "net.buffer_modal.step_key_hint": "Copiez votre clé API depuis les paramètres Buffer, collez-la ci-dessous, puis cliquez sur Rechercher mes canaux.",
+  "net.buffer_modal.step_channel": "Choisir et connecter un canal",
+  "net.buffer_modal.step_channel_hint": "Sélectionnez le compte à connecter. Le nom proposé est modifiable. Cliquez ensuite sur Tester et enregistrer.",
   "net.buffer_modal.load_channels": "Rechercher mes canaux",
   "net.buffer_modal.channel": "Canal Buffer",
   "js.net.buffer_choose_channel": "Choisir un canal",

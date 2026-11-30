@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Mes réseaux · Post Generator{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=28-buffer-name">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=29-buffer-steps">{% endblock %}
 {% block content %}
 <section class="hero">
   <div>
@@ -96,30 +96,29 @@
       </div>
       <button type="button" class="bufferModalClose" aria-label="{{ t('common.close') }}" onclick="window.closeBufferModal();return false">×</button>
     </div>
-    <div class="bufferConnectGuide">
-      <div class="bufferGuideTitle"><span>?</span><div><b>{{ t('net.buffer_guide.title') }}</b><small>{{ t('net.buffer_guide.intro') }}</small></div></div>
-      <ol>
-        <li>{{ t('net.buffer_guide.step1') }}</li>
-        <li>{{ t('net.buffer_guide.step2') }} <a class="openPostButton btn" href="https://publish.buffer.com/settings/api" target="_blank" rel="noopener noreferrer">{{ t('net.buffer_guide.open_api') }} ↗</a></li>
-        <li>{{ t('net.buffer_guide.step3') }}</li>
-      </ol>
-      <p>{{ t('net.buffer_guide.security') }}</p>
-    </div>
     <form id="bufferForm" class="bufferForm" onsubmit="return window.saveBufferAccount(event)">
       <input type="hidden" id="bufferAccountId" name="account_id">
-      <label>{{ t('net.buffer_modal.api_key') }}<input id="bufferApiKey" name="api_key" type="password" required
-             autocomplete="new-password" placeholder="{{ t('net.buffer_modal.api_key_placeholder') }}"></label>
-      <button id="bufferLoadChannels" type="button" class="bufferCancel">{{ t('net.buffer_modal.load_channels') }}</button>
-      <label>{{ t('net.buffer_modal.channel') }}<select id="bufferChannelPicker" required></select></label>
+      <fieldset class="bufferStep">
+        <legend>1 · {{ t('net.buffer_modal.step_key') }}</legend>
+        <p class="bufferHelp">{{ t('net.buffer_modal.step_key_hint') }} <a class="openPostButton" href="https://publish.buffer.com/settings/api" target="_blank" rel="noopener noreferrer">{{ t('net.buffer_guide.open_api') }} ↗</a></p>
+        <label for="bufferApiKey">{{ t('net.buffer_modal.api_key') }}</label>
+        <input id="bufferApiKey" name="api_key" type="password" required autocomplete="new-password" placeholder="{{ t('net.buffer_modal.api_key_placeholder') }}">
+        <button id="bufferLoadChannels" type="button" class="bufferCancel">{{ t('net.buffer_modal.load_channels') }}</button>
+      </fieldset>
       <input type="hidden" id="bufferChannelId" name="channel_id">
-      <label for="bufferDisplayName">{{ t('net.buffer_modal.internal_name') }}</label>
-      <input id="bufferDisplayName" name="display_name" required maxlength="120" aria-describedby="bufferDisplayNameHint"
-             placeholder="{{ t('net.buffer_modal.internal_name_placeholder') }}">
-      <small id="bufferDisplayNameHint" class="bufferNameHint">{{ t('net.buffer_modal.internal_name_hint') }}</small>
       <div id="bufferFormStatus" class="bufferStatus" role="status" aria-live="polite"></div>
+      <fieldset id="bufferChannelStep" class="bufferStep" hidden>
+        <legend id="bufferChannelLegend" tabindex="-1">2 · {{ t('net.buffer_modal.step_channel') }}</legend>
+        <p class="bufferHelp">{{ t('net.buffer_modal.step_channel_hint') }}</p>
+        <div id="bufferChannelPicker" class="bufferChannelChoices" role="radiogroup" aria-labelledby="bufferChannelLegend"></div>
+        <label for="bufferDisplayName">{{ t('net.buffer_modal.internal_name') }}</label>
+        <input id="bufferDisplayName" name="display_name" required maxlength="120" aria-describedby="bufferDisplayNameHint"
+               placeholder="{{ t('net.buffer_modal.internal_name_placeholder') }}">
+        <small id="bufferDisplayNameHint" class="bufferNameHint">{{ t('net.buffer_modal.internal_name_hint') }}</small>
+      </fieldset>
       <div class="bufferActions">
         <button type="button" class="bufferCancel" onclick="window.closeBufferModal();return false">{{ t('common.cancel') }}</button>
-        <button id="bufferSaveBtn" type="submit" class="bufferSave">{{ t('net.buffer_modal.submit') }}</button>
+        <button id="bufferSaveBtn" type="submit" class="bufferSave" disabled>{{ t('net.buffer_modal.submit') }}</button>
       </div>
     </form>
   </div>
@@ -128,5 +127,5 @@
 {% endblock %}
 {% block scripts %}
 <script>window.__shareTargets = {{ share_targets | tojson }}; window.__networkPaging = {{ {"has_more":has_more,"cursor_at":next_cursor_at,"cursor_id":next_cursor_id}|tojson }};</script>
-<script src="/static/js/networks.js?v=23-buffer-channels"></script>
+<script src="/static/js/networks.js?v=24-buffer-steps"></script>
 {% endblock %}

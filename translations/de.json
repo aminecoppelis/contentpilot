@@ -1,4 +1,8 @@
 {
+  "net.buffer_modal.step_key": "Kanäle finden",
+  "net.buffer_modal.step_key_hint": "Kopiere deinen API-Schlüssel aus den Buffer-Einstellungen, füge ihn unten ein und klicke auf Meine Kanäle suchen.",
+  "net.buffer_modal.step_channel": "Kanal auswählen und verbinden",
+  "net.buffer_modal.step_channel_hint": "Wähle das Konto aus. Du kannst den vorgeschlagenen Namen ändern. Klicke anschließend auf Testen und speichern.",
   "net.buffer_modal.load_channels": "Meine Kanäle suchen",
   "net.buffer_modal.channel": "Buffer-Kanal",
   "js.net.buffer_choose_channel": "Kanal auswählen",
