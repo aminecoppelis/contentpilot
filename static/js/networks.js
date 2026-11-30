@@ -219,14 +219,25 @@
   var bufferKey=document.getElementById('bufferApiKey');
   var bufferLoad=document.getElementById('bufferLoadChannels');
   var bufferLookup, bufferOriginalChannel, bufferOriginalName, bufferAutomaticName;
+  var bufferNetworks={linkedin:'LinkedIn',instagram:'Instagram',facebook:'Facebook',youtube:'YouTube',
+    tiktok:'TikTok',pinterest:'Pinterest',twitter:'X',x:'X',threads:'Threads',bluesky:'Bluesky',
+    mastodon:'Mastodon',googlebusiness:'Google Business Profile'};
 
   function addBufferChannel(channel,selected){
     var label=document.createElement('label');
     var radio=document.createElement('input');
     radio.type='radio';radio.name='buffer_channel_choice';radio.value=channel.id;radio.checked=selected;
-    radio.dataset.channelName=channel.name;
+    var service=String(channel.service||'').trim();
+    var network=bufferNetworks[service.toLowerCase()]||service;
+    var title=network?network+' — '+channel.name:channel.name;
+    radio.dataset.channelName=title;
+    radio.setAttribute('aria-label',channel.organization?title+' · '+channel.organization:title);
     var text=document.createElement('span');
-    text.textContent=[channel.name,channel.service,channel.organization].filter(Boolean).join(' · ');
+    text.className='bufferChannelChoiceText';
+    var name=document.createElement('strong');name.textContent=title;text.appendChild(name);
+    if(channel.organization){
+      var organization=document.createElement('small');organization.textContent=channel.organization;text.appendChild(organization);
+    }
     label.append(radio,text);bufferPicker.appendChild(label);
     return radio;
   }
@@ -280,8 +291,8 @@
           bufferChannelStep.hidden=false;
           bufferPicker.querySelector('input:checked, input[type="radio"]')?.focus();
         }
-        status.textContent=window.t(data.partial?'js.net.buffer_channels_partial':
-          (data.channels.length?'js.net.buffer_channels_ready':'js.net.buffer_no_channels'));
+        status.textContent=data.partial?window.t('js.net.buffer_channels_partial'):
+          (data.channels.length?'':window.t('js.net.buffer_no_channels'));
       }catch(error){
         if(bufferLookup===controller){status.className='bufferStatus error';status.textContent=window.t('js.net.buffer_channels_failed');}
       }finally{

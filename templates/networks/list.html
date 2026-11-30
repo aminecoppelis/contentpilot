@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Mes réseaux · Post Generator{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=29-buffer-steps">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=30-buffer-help">{% endblock %}
 {% block content %}
 <section class="hero">
   <div>
@@ -100,9 +100,14 @@
       <input type="hidden" id="bufferAccountId" name="account_id">
       <fieldset class="bufferStep">
         <legend>1 · {{ t('net.buffer_modal.step_key') }}</legend>
-        <p class="bufferHelp">{{ t('net.buffer_modal.step_key_hint') }} <a class="openPostButton" href="https://publish.buffer.com/settings/api" target="_blank" rel="noopener noreferrer">{{ t('net.buffer_guide.open_api') }} ↗</a></p>
+        <a class="bufferApiLink" href="https://publish.buffer.com/settings/api" target="_blank" rel="noopener noreferrer">
+          <strong>{{ t('net.buffer_guide.open_api') }} <span aria-hidden="true">↗</span></strong>
+          <small dir="ltr">https://publish.buffer.com/settings/api</small>
+        </a>
+        <p class="bufferHelp">{{ t('net.buffer_guide.step2') }}</p>
         <label for="bufferApiKey">{{ t('net.buffer_modal.api_key') }}</label>
-        <input id="bufferApiKey" name="api_key" type="password" required autocomplete="new-password" placeholder="{{ t('net.buffer_modal.api_key_placeholder') }}">
+        <input id="bufferApiKey" name="api_key" type="password" required autocomplete="new-password" aria-describedby="bufferApiKeyHint" placeholder="{{ t('net.buffer_modal.api_key_placeholder') }}">
+        <p id="bufferApiKeyHint" class="bufferHelp">{{ t('net.buffer_modal.step_key_hint') }}</p>
         <button id="bufferLoadChannels" type="button" class="bufferCancel">{{ t('net.buffer_modal.load_channels') }}</button>
       </fieldset>
       <input type="hidden" id="bufferChannelId" name="channel_id">
@@ -127,5 +132,5 @@
 {% endblock %}
 {% block scripts %}
 <script>window.__shareTargets = {{ share_targets | tojson }}; window.__networkPaging = {{ {"has_more":has_more,"cursor_at":next_cursor_at,"cursor_id":next_cursor_id}|tojson }};</script>
-<script src="/static/js/networks.js?v=24-buffer-steps"></script>
+<script src="/static/js/networks.js?v=25-buffer-help"></script>
 {% endblock %}

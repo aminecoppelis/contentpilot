@@ -1,6 +1,6 @@
 {
   "net.buffer_modal.step_key": "Find your channels",
-  "net.buffer_modal.step_key_hint": "Copy your API key from Buffer settings, paste it below, then select Find my channels.",
+  "net.buffer_modal.step_key_hint": "Paste the copied key here, then select Find my channels.",
   "net.buffer_modal.step_channel": "Choose and connect a channel",
   "net.buffer_modal.step_channel_hint": "Select the account to connect. You can change the suggested name. Then select Test and save.",
   "net.buffer_modal.load_channels": "Find my channels",

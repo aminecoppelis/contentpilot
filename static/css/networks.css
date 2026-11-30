@@ -70,10 +70,15 @@
 .bufferStep legend{padding-inline:6px;font-weight:700}
 .bufferStep .bufferHelp{margin-top:0}
 .bufferStep #bufferLoadChannels{margin-top:10px}
+.bufferApiLink{display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:fit-content;margin:0 0 10px;padding:8px 12px;border:1px solid #93c5fd;border-radius:10px;background:#eff6ff;color:#1e40af;overflow-wrap:anywhere}
+.bufferApiLink small{font-weight:500}
+.bufferStep #bufferApiKeyHint{margin:6px 0 0}
 .bufferChannelChoices{display:grid;gap:6px;max-height:14rem;overflow:auto}
 .bufferChannelChoices label{display:flex;align-items:center;gap:10px;margin:0;padding:8px 10px;border:1px solid var(--line,#cbd5e1);border-radius:10px;cursor:pointer}
 .bufferChannelChoices label:has(input:checked){border-color:var(--brand,#2563eb)}
 .bufferChannelChoices input[type=radio]{width:auto;min-height:0;margin:0;accent-color:var(--brand,#2563eb)}
+.bufferChannelChoiceText{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.bufferChannelChoiceText small{color:var(--muted);font-weight:500}
 .bufferStatus{margin-top:12px;font-size:13px;font-weight:800;min-height:18px}
 .bufferStatus.error{color:#991b1b}
 .bufferStatus.success{color:#047857}
