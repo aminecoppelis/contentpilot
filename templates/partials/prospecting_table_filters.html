@@ -9,7 +9,7 @@
     <select data-prospect-sort>
       <option value="score">{{ t('prospecting.score') }}</option>
       <option value="name">{{ t('prospecting.contact_profile') }}</option>
-      <option value="date">{{ t('prospecting.recent_first') }}</option>
+      <option value="date" {% if added %}selected{% endif %}>{{ t('prospecting.recent_first') }}</option>
     </select>
   </label>
 </div>

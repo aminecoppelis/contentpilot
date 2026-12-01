@@ -1,4 +1,8 @@
 {
+  "prospecting.campaign_sections": "Sections de la campagne",
+  "prospecting.section_empty.suggestions": "Les suggestions de profils apparaîtront ici après la recherche.",
+  "prospecting.section_empty.contacts": "Aucun contact ajouté. Sélectionnez des profils dans les suggestions pour les retrouver ici.",
+  "prospecting.section_empty.ignored": "Aucun prospect ignoré.",
   "prospecting.delivery_reason.message_exists": "Ce message a déjà été envoyé à ce profil ou reste à vérifier.",
   "prospecting.outreach.replies": "Réponses",
   "prospecting.outreach.title": "Suivi des envois",

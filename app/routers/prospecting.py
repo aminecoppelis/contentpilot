@@ -7,6 +7,7 @@ import json
 import re
 import time
 from datetime import datetime, time as datetime_time, timedelta, timezone
+from typing import Literal
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID, uuid4
 
@@ -32,6 +33,7 @@ PROVIDER = 'unipile_linkedin'
 ACCOUNT_ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
 # Allow two 25-second Unipile calls per recipient within the proxy's 300-second timeout.
 MAX_RECIPIENTS = 5
+CampaignSection = Literal['suggestions', 'contacts', 'ignored']
 CONFIRMATION_TTL = 900
 photo_requests = asyncio.Semaphore(3)
 
@@ -67,11 +69,12 @@ def check_form(request, user, csrf):
         raise HTTPException(403)
 
 
-def notice(status, campaign_id=None, slug=None):
+def notice(status, campaign_id=None, slug=None, *, section=None):
     location = f'{PAGE}/campaigns/{campaign_id}' if campaign_id else PAGE
     if campaign_id and slug:
         location += '/prospects/' + quote(slug, safe='')
-    location += '?' + urlencode({'result': status})
+    params = {'section': section} if campaign_id and section and not slug else {}
+    location += '?' + urlencode({**params, 'result': status})
     return RedirectResponse(location, status_code=303)
 
 
@@ -107,7 +110,7 @@ async def outreach_confirmation(request, user, csrf, account, campaign_id, *, co
     expires = now + CONFIRMATION_TTL
     fields = [(name, value) for name, values in payload.items()
               for value in (values if isinstance(values, list) else [values])]
-    campaign_url = f'{PAGE}/campaigns/{campaign_id}' if campaign_id else PAGE
+    campaign_url = f'{PAGE}/campaigns/{campaign_id}?section=contacts' if campaign_id else PAGE
     return templates.TemplateResponse(request, 'prospecting_confirmation.html', {
         'auth_user': user, 'active_nav': 'prospecting', 'action': request.url.path,
         'campaign_url': campaign_url, 'kind': kind, 'account': account, 'recipients': recipients,
@@ -152,8 +155,9 @@ async def new_campaign(request: Request, user=Depends(require_admin)):
 
 
 @router.get('/prospecting/campaigns/{campaign_id}', response_class=HTMLResponse)
-async def campaign_detail(request: Request, campaign_id: UUID, result: str = '', user=Depends(require_admin)):
-    return await render_page(request, user, result, campaign_id, view='detail')
+async def campaign_detail(request: Request, campaign_id: UUID, result: str = '',
+                          section: CampaignSection = 'suggestions', user=Depends(require_admin)):
+    return await render_page(request, user, result, campaign_id, view='detail', section=section)
 
 
 @router.get('/prospecting/campaigns/{campaign_id}/prospects/{slug}', response_class=HTMLResponse)
@@ -283,7 +287,7 @@ async def search_progress(request: Request, campaign_id: UUID | None = None, use
     return JSONResponse(response, headers={'Cache-Control': 'no-store'})
 
 
-async def render_page(request, user, result, campaign_id=None, brief=None, view='list'):
+async def render_page(request, user, result, campaign_id=None, brief=None, view='list', section='suggestions'):
     async with get_pool().acquire() as conn:
         account = await connected_account(conn, user)
         campaigns = await campaign_statistics(conn, user, campaign_id) if view != 'new' else []
@@ -315,7 +319,7 @@ async def render_page(request, user, result, campaign_id=None, brief=None, view=
         'campaigns': campaigns, 'campaign': campaign, 'contacts': contacts,
         'is_opaque_linkedin_id': unipile.is_opaque_linkedin_id,
         'brief': brief or {},
-        'view': view,
+        'view': view, 'section': section,
     }, headers={'Cache-Control': 'no-store'})
 
 @router.post('/prospecting/campaigns/draft')
@@ -452,17 +456,20 @@ async def add_contacts(request: Request, campaign_id: UUID, csrf: str = Form(),
                   AND (c.search_run_id IS NULL OR c.search_run_id=contact.qualification_run_id)
               )''',
             campaign_id, selected, drafts)
-    return notice('contacts_added' if updated != 'UPDATE 0' else 'pick_contacts', campaign_id)
+    if updated == 'UPDATE 0':
+        return notice('pick_contacts', campaign_id)
+    return notice('contacts_added', campaign_id, section='contacts')
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/save-message')
 async def save_message(request: Request, campaign_id: UUID, csrf: str = Form(),
-                       single: str = Form(max_length=160), detail: bool = False, user=Depends(require_admin)):
+                       single: str = Form(max_length=160), detail: bool = False,
+                       section: CampaignSection | None = Form(default=None), user=Depends(require_admin)):
     check_form(request, user, csrf)
     form = await request.form()
     message = form.get(f'message:{single}')
     if not isinstance(message, str) or not 0 < len(message.strip()) <= 3000:
-        return notice('personalized_messages_required', campaign_id, single if detail else None)
+        return notice('personalized_messages_required', campaign_id, single if detail else None, section=section)
     async with get_pool().acquire() as conn:
         await owned_campaign(conn, user, campaign_id)
         updated = await conn.execute('''UPDATE public.linkedin_prospecting_contacts AS contact SET draft_message=$3
@@ -471,17 +478,19 @@ async def save_message(request: Request, campaign_id: UUID, csrf: str = Form(),
                 WHERE delivery.campaign_id=contact.campaign_id AND delivery.profile_slug=contact.profile_slug
                   AND delivery.status IN ('pending', 'sent', 'unknown')
             )''', campaign_id, single, message.strip())
-    return notice('message_saved' if updated != 'UPDATE 0' else 'message_unavailable', campaign_id, single if detail else None)
+    return notice('message_saved' if updated != 'UPDATE 0' else 'message_unavailable',
+                  campaign_id, single if detail else None, section=section)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/ignore')
 async def ignore_contacts(request: Request, campaign_id: UUID, csrf: str = Form(), restore: bool = False,
                           slugs: list[str] = Form(default=[]), single: str = Form(default='', max_length=160),
+                          section: CampaignSection | None = Form(default=None),
                           user=Depends(require_admin)):
     check_form(request, user, csrf)
     selected = [single] if single else list(dict.fromkeys(slugs))
     if not selected:
-        return notice('pick_contacts', campaign_id)
+        return notice('pick_contacts', campaign_id, section=section)
     async with get_pool().acquire() as conn:
         await owned_campaign(conn, user, campaign_id)
         result = await conn.execute('''UPDATE public.linkedin_prospecting_contacts
@@ -489,7 +498,7 @@ async def ignore_contacts(request: Request, campaign_id: UUID, csrf: str = Form(
             WHERE campaign_id=$1 AND profile_slug=ANY($2::text[])
               AND (ignored_at IS NOT NULL)=$3''', campaign_id, selected, restore)
     return notice('pick_contacts' if result == 'UPDATE 0' else ('contacts_restored' if restore else 'contacts_ignored'),
-                  campaign_id)
+                  campaign_id, section=section)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/export')
@@ -589,7 +598,7 @@ async def draft_messages(request: Request, campaign_id: UUID, csrf: str = Form()
                   AND delivery.status IN ('pending', 'sent', 'unknown')
             )''',
             [(campaign_id, slug, message) for slug, message in drafts.items()])
-    return notice('message_drafts_ready', campaign_id, destination)
+    return notice('message_drafts_ready', campaign_id, destination, section='contacts')
 
 
 @router.post('/prospecting/connect')
@@ -885,7 +894,8 @@ async def import_contacts(request: Request, campaign_id: UUID, csrf: str = Form(
                 campaign_id, slug, str(name or slug)[:220], str(profile.get('headline') or profile.get('description') or '')[:500],
                 str(profile.get('location') or '')[:220], unipile.linkedin_photo(profile), provider_id)
         imported += 1
-    return notice('import_done' if imported == len(slugs) else 'import_incomplete', campaign_id)
+    return notice('import_done' if imported == len(slugs) else 'import_incomplete', campaign_id,
+                  section='contacts' if imported else 'suggestions')
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/invitations')
@@ -935,7 +945,7 @@ async def campaign_invitations(request: Request, campaign_id: UUID, csrf: str = 
     for slug in selected:
         if not await process_invitation(account['unipile_account_id'], campaign_id, slug, note, refresh):
             failures += 1
-    return notice('invitations_incomplete' if failures else 'invitations_processed', campaign_id)
+    return notice('invitations_incomplete' if failures else 'invitations_processed', campaign_id, section='contacts')
 
 
 async def process_invitation(account_id, campaign_id, slug, note, refresh, *, receipt=None):

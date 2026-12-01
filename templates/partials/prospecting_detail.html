@@ -1,7 +1,19 @@
 {% if campaign %}
-<section class="card prospectingCard" aria-labelledby="prospecting-selected-campaign" data-prospecting-detail data-prospecting-id="{{ campaign.id }}" data-search-status="{{ campaign.search_status }}">
+{% set endpoint = '/app/prospecting/campaigns/' ~ campaign.id %}
+{% set suggestions = contacts|rejectattr('ignored_at')|selectattr('added_at', 'equalto', none)|list %}
+{% set added_contacts = contacts|rejectattr('ignored_at')|selectattr('added_at', 'ne', none)|list %}
+{% set ignored_contacts = contacts|selectattr('ignored_at')|list %}
+<section class="card prospectingCard" aria-labelledby="prospecting-selected-campaign" data-prospecting-detail data-prospecting-id="{{ campaign.id }}" data-search-status="{{ campaign.search_status }}" data-section="{{ section }}">
   <h2 id="prospecting-selected-campaign">{{ campaign.name }}</h2>
-  <p><a href="/app/prospecting/outreach?campaign_id={{ campaign.id }}">{{ t('prospecting.outreach.title') }}</a></p>
+  <nav class="prospectingSections" aria-label="{{ t('prospecting.campaign_sections') }}">
+    {% for mode, group in [('suggestions', suggestions), ('contacts', added_contacts), ('ignored', ignored_contacts)] %}
+    <a class="btn" href="{{ endpoint }}?section={{ mode }}" {% if mode == section %}aria-current="page"{% endif %}>
+      {{ t('prospecting.' ~ mode) }} <span class="prospectingSectionCount">{{ group|length }}</span>
+    </a>
+    {% endfor %}
+    <a class="btn" href="/app/prospecting/outreach?campaign_id={{ campaign.id }}">{{ t('prospecting.outreach.title') }}</a>
+  </nav>
+  {% if section == 'suggestions' %}
   {% set stats = campaigns|first %}
   <p role="status"><span data-stat="status">{{ t('prospecting.search_status.' ~ campaign.search_status) }}</span>
     · <span data-stat="progress">{{ campaign.search_progress }}%</span>
@@ -17,7 +29,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="btn" type="submit">{{ t('prospecting.stop_search') }}</button>
   </form>
-  <a data-prospecting-refresh href="/app/prospecting/campaigns/{{ campaign.id }}" hidden>{{ t('prospecting.refresh') }}</a>
+  <a data-prospecting-refresh href="{{ endpoint }}?section=suggestions" hidden>{{ t('prospecting.refresh') }}</a>
   <p>{{ campaign.target }}</p>
   {% if campaign.goal %}<p><strong>{{ t('prospecting.goal') }}</strong> {{ campaign.goal }}</p>{% endif %}
   {% if campaign.offer %}<p><strong>{{ t('prospecting.offer') }}</strong> {{ campaign.offer }}</p>{% endif %}
@@ -55,18 +67,18 @@
   </details>
   {% elif configured %}<p>{{ t('prospecting.search_requires_account') }}</p>
   {% else %}<p>{{ t('prospecting.result.configuration') }}</p>{% endif %}
+  {% endif %}
 </section>
 
-{% for mode in ['suggestions', 'contacts', 'ignored'] %}
-{% set added = mode == 'contacts' %}
-{% set ignored = mode == 'ignored' %}
-{% set rows = contacts|selectattr('ignored_at')|list if ignored else contacts|rejectattr('ignored_at')|selectattr('added_at', 'ne' if added else 'equalto', none)|list %}
+{% set added = section == 'contacts' %}
+{% set ignored = section == 'ignored' %}
+{% set rows = added_contacts if added else (ignored_contacts if ignored else suggestions) %}
+<section class="card prospectingCard" aria-labelledby="prospecting-contact-section">
+  <h2 id="prospecting-contact-section">{{ t('prospecting.' ~ section) }}</h2>
 {% if rows %}
-<section class="card prospectingCard" aria-labelledby="prospecting-contacts-{{ loop.index }}">
-  <h2 id="prospecting-contacts-{{ loop.index }}">{{ t('prospecting.' ~ mode) }}</h2>
-  {% set endpoint = '/app/prospecting/campaigns/' ~ campaign.id %}
   <form class="prospectingForm" method="post" action="{{ endpoint }}/{{ 'ignore?restore=true' if ignored else ('send' if added else 'contacts') }}" data-prospect-table>
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="section" value="{{ section }}">
     {% if added %}<input type="hidden" name="submission_id" value="{{ submission_id }}">{% endif %}
     {% include 'partials/prospecting_table_filters.html' %}
     <div class="prospectingTableWrap">
@@ -75,8 +87,9 @@
         <tbody>
           {% for contact in rows %}
           {% set message_status = t('prospecting.message_ready') if not contact.status and contact.draft_message else t('prospecting.status.' ~ (contact.status or 'new')) %}
+          {% set sort_date = (contact.added_at or contact.discovered_at) if added else (contact.discovered_at or contact.added_at) %}
           <tr data-prospect-row data-name="{{ contact.display_name }}" data-query="{{ contact.display_name }} {{ contact.headline }} {{ contact.company|default('') }} {{ contact.location }} {{ contact.industry|default('') }}"
-              data-score="{{ contact.relevance if contact.reason else '' }}" data-date="{{ (contact.discovered_at or contact.added_at).isoformat() if contact.discovered_at or contact.added_at else '' }}"
+              data-score="{{ contact.relevance if contact.reason else '' }}" data-date="{{ sort_date.isoformat() if sort_date else '' }}"
               data-status="{{ t('prospecting.ignored') if ignored else (message_status if added or contact.draft_message else t('prospecting.suggestions')) }}"
               data-relation="{{ t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) }}"
               data-location="{{ contact.location }}" data-industry="{{ contact.industry|default('') }}">
@@ -156,8 +169,10 @@
     </div>
     </div>
   </form>
-</section>
+{% else %}
+  <p>{{ t('prospecting.section_empty.' ~ section) }}</p>
+  {% if added %}<a class="btn" href="{{ endpoint }}?section=suggestions">{{ t('prospecting.suggestions') }}</a>{% endif %}
 {% endif %}
-{% endfor %}
+</section>
 {% endif %}
 

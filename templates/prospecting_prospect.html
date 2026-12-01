@@ -4,7 +4,7 @@
 {% block content %}
 {% set endpoint = '/app/prospecting/campaigns/' ~ campaign.id %}
 <div class="prospectingPage prospectingPage--profile">
-  <p><a href="{{ endpoint }}">{{ campaign.name }}</a></p>
+  <p><a href="{{ endpoint }}?section={{ 'ignored' if contact.ignored_at else ('contacts' if contact.added_at else 'suggestions') }}">{{ campaign.name }}</a></p>
   <section class="card prospectingCard">
     <div class="prospectingProfile">
       <span class="prospectingAvatar" aria-hidden="true">

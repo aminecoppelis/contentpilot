@@ -470,16 +470,17 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
                 'goal': 'Discovery call', 'offer': 'Workflow assessment', 'search_status': 'done',
                 'search_progress': 100, 'search_result': 'matches_ready', 'found': 2}
     conn = AsyncMock()
-    conn.fetchrow.side_effect = [campaign, account, account, campaign, campaign, campaign, campaign,
+    conn.fetchrow.side_effect = [campaign, account, account, campaign, campaign, account, campaign, campaign, campaign,
                                  account, campaign, account, campaign, account, account, campaign]
     conn.fetchval.return_value = campaign_id
     conn.execute.return_value = 'UPDATE 1'
     prospect = {'profile_slug': 'jean-test', 'display_name': 'Jean Test', 'headline': 'Marketing',
                 'location': 'Paris', 'reason': 'Matching role', 'relevance': 90, 'status': None,
                 'draft_message': 'A personalized opening', 'photo_url': 'https://media.licdn.com/dms/image/photo'}
-    conn.fetch.side_effect = [[campaign], [{**prospect, 'added_at': None},
-                                         {**prospect, 'profile_slug': 'marie-test', 'display_name': 'Marie Test',
-                                          'added_at': datetime.now(timezone.utc)}], [], [], [{'profile_slug': 'marie-test'}],
+    profiles = [{**prospect, 'added_at': None},
+                {**prospect, 'profile_slug': 'marie-test', 'display_name': 'Marie Test',
+                 'added_at': datetime.now(timezone.utc)}]
+    conn.fetch.side_effect = [[campaign], profiles, [], [campaign], profiles, [], [], [{'profile_slug': 'marie-test'}],
                               [{'profile_slug': 'marie-test'}], [{**prospect, 'profile_slug': 'marie-test'}], [], []]
 
     @asynccontextmanager
@@ -527,12 +528,17 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert 'result=search_queued' in searched.headers['location']
         page = client.get(f'{base}?lang=en')
         assert page.status_code == 200
-        assert all(label in page.text for label in ('Suggested profiles', 'Campaign contacts', 'Jean Test', 'Marie Test', 'A personalized opening'))
+        assert all(label in page.text for label in ('Suggested profiles', 'Campaign contacts', 'Jean Test', 'A personalized opening'))
         assert 'name="message:jean-test"' in page.text
         assert 'src="https://media.licdn.com/dms/image/photo"' in page.text
-        assert 'name="message:marie-test"' in page.text
+        assert 'name="message:marie-test"' not in page.text
         added = client.post(base + '/contacts', data={**form, 'slugs': 'marie-test', 'message:marie-test': 'Edited when adding'}, follow_redirects=False)
-        assert 'result=contacts_added' in added.headers['location']
+        assert added.headers['location'] == f'{base}?section=contacts&result=contacts_added'
+        contacts_page = client.get(added.headers['location'] + '&lang=en')
+        assert contacts_page.status_code == 200
+        assert 'name="message:marie-test"' in contacts_page.text
+        assert 'name="message:jean-test"' not in contacts_page.text
+        assert '<option value="date" selected>' in contacts_page.text
         message = {**form, 'submission_id': str(uuid4()), 'message:jean-test': 'Hello Jean', 'message:marie-test': 'Hello Marie'}
         rejected = client.post(base + '/send', data={**message, 'slugs': 'jean-test'}, follow_redirects=False)
         assert 'result=pick_contacts' in rejected.headers['location']

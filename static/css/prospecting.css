@@ -1,6 +1,9 @@
 .prospectingCard { padding: 1.25rem; margin-block: 1rem; max-width: 56rem; }
 .prospectingCard h2 { margin-block-start: 0; }
 .prospectingActions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.prospectingSections { display: flex; flex-wrap: wrap; gap: .5rem; }
+.prospectingSections a[aria-current="page"] { color: var(--brand); background: var(--brand-tint); border-color: var(--brand); }
+.prospectingSectionCount { margin-inline-start: .25rem; font-variant-numeric: tabular-nums; }
 .prospectingForm { display: grid; gap: .5rem; }
 .prospectingForm input[type=text], .prospectingForm textarea { width: 100%; }
 .prospectingForm button { justify-self: start; margin-block-start: .5rem; }

@@ -7,7 +7,7 @@
   <section class="card prospectingCampaigns">
     <h1>{{ t('prospecting.outreach.title') }}{% if campaign %} · {{ campaign.name }}{% endif %}</h1>
     <div class="prospectingActions">
-      <a class="btn" href="{{ '/app/prospecting/campaigns/' ~ campaign.id if campaign else '/app/prospecting' }}">{{ t('prospecting.back') }}</a>
+      <a class="btn" href="{{ '/app/prospecting/campaigns/' ~ campaign.id ~ '?section=contacts' if campaign else '/app/prospecting' }}">{{ t('prospecting.back') }}</a>
       <a class="btn" href="/app/prospecting/settings">{{ t('prospecting.outreach.settings') }}</a>
       <a class="btn" href="/app/prospecting/outreach?page={{ page }}{{ scope }}">{{ t('prospecting.refresh') }}</a>
     </div>

@@ -178,7 +178,7 @@
       });
       const meter = row.querySelector('[data-meter]');
       if (meter) meter.value = stats.search_progress;
-      if (row !== detail) return;
+      if (row !== detail || detail.dataset.section !== 'suggestions') return;
       detail.querySelector('[data-search-result]').textContent = stats.result_label;
       detail.querySelector('[data-stop-search]').hidden = !active(stats.search_status);
       if (wasActive && !active(stats.search_status)) {
