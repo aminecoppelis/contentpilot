@@ -1,0 +1,67 @@
+{% extends 'base.html' %}
+{% block title %}{{ t('prospecting.outreach.title') }}{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=7">{% endblock %}
+{% block content %}
+<div class="prospectingPage">
+  {% set scope = '&campaign_id=' ~ campaign.id if campaign else '' %}
+  <section class="card prospectingCampaigns">
+    <h1>{{ t('prospecting.outreach.title') }}{% if campaign %} · {{ campaign.name }}{% endif %}</h1>
+    <div class="prospectingActions">
+      <a class="btn" href="{{ '/app/prospecting/campaigns/' ~ campaign.id if campaign else '/app/prospecting' }}">{{ t('prospecting.back') }}</a>
+      <a class="btn" href="/app/prospecting/settings">{{ t('prospecting.outreach.settings') }}</a>
+      <a class="btn" href="/app/prospecting/outreach?page={{ page }}{{ scope }}">{{ t('prospecting.refresh') }}</a>
+    </div>
+    {% if result in ['outreach_queued','already_submitted','outreach_quota_changed','outreach_updated','outreach_unchanged'] %}
+      <p role="status">{{ t('prospecting.result.' ~ result) }}</p>
+    {% endif %}
+    {% if jobs %}
+    <p>{{ t('prospecting.outreach.schedule_note') }}</p>
+    <form method="post" action="/app/prospecting/outreach/control" class="prospectingActions">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if campaign %}<input type="hidden" name="campaign_id" value="{{ campaign.id }}">{% endif %}
+      {% if jobs|selectattr('status','equalto','queued')|first %}<button class="btn" name="operation" value="pause">{{ t('prospecting.outreach.pause_all') }}</button>{% endif %}
+      {% if jobs|selectattr('status','equalto','paused')|first %}<button class="btn" name="operation" value="resume">{{ t('prospecting.outreach.resume_all') }}</button>{% endif %}
+      {% if jobs|selectattr('status','in',['queued','paused'])|first %}<button class="btn" name="operation" value="cancel" data-outreach-confirm="{{ t('prospecting.outreach.confirm_cancel') }}">{{ t('prospecting.outreach.cancel_all') }}</button>{% endif %}
+    </form>
+    <div class="prospectingTableWrap">
+      <table class="prospectingTable">
+        <thead><tr>{% for key in ['contact_profile','outreach.type','outreach.changed'] %}<th scope="col">{{ t('prospecting.' ~ key) }}</th>{% endfor %}<th scope="col">{{ t('common.status') }}</th><th scope="col">{{ t('common.actions') }}</th></tr></thead>
+        <tbody>
+          {% for job in jobs %}
+          <tr>
+            <td>{{ job.display_name or job.profile_slug }}{% if job.sender %}<div>{{ job.sender }}</div>{% endif %}</td>
+            <td>{{ t('prospecting.outreach.' ~ job.kind) }}</td>
+            <td><time datetime="{{ job.updated_at.isoformat() }}">{{ job.updated_at.strftime('%Y-%m-%d %H:%M UTC') }}</time></td>
+            <td>
+              {{ t('prospecting.outreach.status.' ~ job.status) }}
+              {% if job.accepted_at %}<div>{{ t('prospecting.outreach.accepted') }}</div>{% endif %}
+              {% if job.replied_at %}<div>{{ t('prospecting.outreach.replied') }}</div>{% endif %}
+              {% if job.reason %}<small>{{ t('prospecting.delivery_reason.' ~ job.reason) }}{% if job.upstream_status %} (HTTP {{ job.upstream_status }}){% endif %}</small>{% endif %}
+            </td>
+            <td>
+              {% if job.status in ['queued','paused','failed'] %}
+              <form method="post" action="/app/prospecting/outreach/control" class="prospectingActions">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="job_id" value="{{ job.id }}">
+                {% if campaign %}<input type="hidden" name="campaign_id" value="{{ campaign.id }}">{% endif %}
+                {% set operation = {'queued':'pause','paused':'resume','failed':'retry'}[job.status] %}
+                <button class="btn secondary tiny" name="operation" value="{{ operation }}">{{ t('prospecting.outreach.' ~ operation) }}</button>
+                {% if job.status != 'failed' %}<button class="btn secondary tiny" name="operation" value="cancel" data-outreach-confirm="{{ t('prospecting.outreach.confirm_cancel') }}">{{ t('common.cancel') }}</button>{% endif %}
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p>{{ t('prospecting.outreach.empty') }}</p>{% endif %}
+    {% if page > 1 or has_next %}
+    <nav class="prospectingActions" aria-label="{{ t('prospecting.outreach.title') }}">
+      {% if page > 1 %}<a class="btn" href="/app/prospecting/outreach?page={{ page - 1 }}{{ scope }}">{{ t('prospecting.previous_page') }}</a>{% endif %}
+      {% if has_next %}<a class="btn" href="/app/prospecting/outreach?page={{ page + 1 }}{{ scope }}">{{ t('prospecting.next_page') }}</a>{% endif %}
+    </nav>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

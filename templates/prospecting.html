@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ t('prospecting.nav') }} · {{ t('app.name') }}{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=5"><script src="/static/js/prospecting.js?v=5" defer></script>{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=6">{% endblock %}
 {% block content %}
 <div class="prospectingPage prospectingPage--{{ view }}">
 <section class="hero">
@@ -12,6 +12,7 @@
 
 {% set notices = ['configuration', 'connecting', 'connect_failed', 'disconnect_failed', 'disconnected', 'too_many_profiles', 'message_required', 'not_connected', 'already_submitted', 'batch_processed', 'campaign_required', 'campaign_created', 'search_queued', 'contacts_added', 'pick_contacts', 'account_id_invalid', 'attach_failed', 'attached', 'account_already_linked', 'brief_required', 'draft_failed', 'campaign_draft_ready', 'message_drafts_ready', 'personalized_messages_required', 'brief_saved', 'message_saved', 'message_unavailable'] %}
 {% set notices = notices + ['import_invalid', 'import_done', 'import_incomplete', 'invitations_processed', 'invitations_incomplete', 'draft_target_required'] %}
+{% set notices = notices + ['campaign_name_required', 'search_busy', 'contacts_ignored', 'contacts_restored', 'confirmation_expired'] %}
 {% if result in notices and (result != 'connecting' or not account) and (result != 'search_queued' or campaign.search_status in ['queued', 'running']) %}
 <p class="card prospectingCard" role="status">
   {{ t('prospecting.result.' ~ result, count=max_recipients) }}

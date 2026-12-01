@@ -10,8 +10,21 @@ V2_ORIGIN = 'https://api.unipile.com'
 V2_ACCOUNT_ID = re.compile(r'acc_[A-Za-z0-9_-]{1,124}')
 
 class UnipileError(Exception):
-    def __init__(self, status: int = 502):
+    def __init__(self, status: int = 502, error_type: str | None = None):
+        super().__init__(status)
         self.status = status
+        self.error_type = error_type
+
+    @classmethod
+    def from_response(cls, response: httpx.Response):
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        error_type = body.get('type') if isinstance(body, dict) else None
+        if not isinstance(error_type, str) or not re.fullmatch(r'(?:api|provider|errors)/[a-z_]{1,64}', error_type):
+            error_type = None
+        return cls(response.status_code, error_type)
 
 
 def api_origin() -> str:
@@ -63,7 +76,7 @@ async def request(method: str, path: str, **kwargs) -> dict:
             prefix = '/v2/' if origin == V2_ORIGIN else '/api/v1/'
             response = await client.request(method, origin + prefix + path, headers=headers, **kwargs)
         if not response.is_success:
-            raise UnipileError(response.status_code)
+            raise UnipileError.from_response(response)
         if response.status_code == 204:
             return {}
         data = response.json()
@@ -84,11 +97,57 @@ async def search_contacts(account_id: str, keywords: str, *, cursor: str | None 
                                'network_distance': [1, 2, 3]})
 
 
-async def get_profile(account_id: str, slug: str) -> dict:
+async def get_profile(account_id: str, slug: str, *, detailed: bool = False) -> dict:
     profile = f'users/{quote(slug, safe="")}'
+    sections = ('experience', 'education', 'skills')
     if uses_v2():
-        return await request('GET', f'{account_id}/{profile}', params={'variant': 'linkedin_classic'})
-    return await request('GET', profile, params={'account_id': account_id})
+        params = {'variant': 'linkedin_classic'}
+        if detailed:
+            params['with_sections'] = [f'linkedin_{section}_preview' for section in sections]
+        return await request('GET', f'{account_id}/{profile}', params=params)
+    params = {'account_id': account_id}
+    if detailed:
+        params['linkedin_sections'] = [f'{section}_preview' for section in sections]
+    return await request('GET', profile, params=params)
+
+
+async def recent_profile_posts(account_id: str, provider_id: str) -> dict:
+    path = f'users/{quote(provider_id, safe="")}/posts'
+    if uses_v2():
+        return await request('GET', f'{account_id}/{path}', params={'limit': 3})
+    return await request('GET', path, params={'account_id': account_id, 'limit': 3})
+
+
+def linkedin_profile_sections(profile: dict) -> dict:
+    specifics = profile.get('specifics')
+    linkedin = specifics.get('linkedin', specifics) if isinstance(specifics, dict) else {}
+    source = {**profile, **linkedin} if isinstance(linkedin, dict) else profile
+
+    def label(value):
+        if isinstance(value, dict):
+            value = value.get('text') or value.get('name') or value.get('title')
+        return value.strip()[:240] if isinstance(value, str) else ''
+
+    def entries(section, keys):
+        values = source.get(section)
+        if not isinstance(values, list):
+            return []
+        rows = []
+        for item in values[:12]:
+            if isinstance(item, dict):
+                row = [label(item.get(key)) for key in keys]
+            else:
+                row = [label(item)]
+            text = ' · '.join(dict.fromkeys(filter(None, row)))
+            if text:
+                rows.append(text)
+        return rows
+
+    bio = profile.get('bio') or source.get('summary')
+    return {'bio': bio.strip()[:4000] if isinstance(bio, str) else '',
+            'experience': entries('experience', ('job_title', 'role', 'title', 'company', 'company_name')),
+            'education': entries('education', ('school', 'school_name', 'degree', 'field_of_study')),
+            'skills': entries('skills', ('name', 'title', 'text'))}
 
 
 def linkedin_photo(profile: dict) -> str:

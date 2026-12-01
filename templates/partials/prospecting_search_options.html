@@ -1,0 +1,12 @@
+<label for="search-criteria">{{ t('prospecting.criteria') }}</label>
+<textarea id="search-criteria" name="search_criteria" rows="2" maxlength="1200"
+          placeholder="{{ t('prospecting.criteria_hint') }}">{{ options.search_criteria|default('', true) }}</textarea>
+<label for="search-exclusions">{{ t('prospecting.exclusions') }}</label>
+<textarea id="search-exclusions" name="search_exclusions" rows="2" maxlength="1200"
+          placeholder="{{ t('prospecting.exclusions_hint') }}">{{ options.search_exclusions|default('', true) }}</textarea>
+<label for="search-max-profiles">{{ t('prospecting.max_profiles') }}</label>
+<input id="search-max-profiles" name="search_max_profiles" type="number" min="1" max="30" required
+       value="{{ options.search_max_profiles|default(30, true) }}">
+<label for="search-min-score">{{ t('prospecting.min_score') }}</label>
+<input id="search-min-score" name="search_min_score" type="number" min="0" max="100" required
+       value="{{ options.search_min_score if options.search_min_score is defined and options.search_min_score is not none else 60 }}">

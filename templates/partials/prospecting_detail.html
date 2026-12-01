@@ -1,33 +1,47 @@
 {% if campaign %}
 <section class="card prospectingCard" aria-labelledby="prospecting-selected-campaign" data-prospecting-detail data-prospecting-id="{{ campaign.id }}" data-search-status="{{ campaign.search_status }}">
   <h2 id="prospecting-selected-campaign">{{ campaign.name }}</h2>
+  <p><a href="/app/prospecting/outreach?campaign_id={{ campaign.id }}">{{ t('prospecting.outreach.title') }}</a></p>
   {% set stats = campaigns|first %}
   <p role="status"><span data-stat="status">{{ t('prospecting.search_status.' ~ campaign.search_status) }}</span>
     · <span data-stat="progress">{{ campaign.search_progress }}%</span>
-    · {{ t('prospecting.found') }} <strong data-stat="found">{{ stats.found if stats else 0 }}</strong></p>
+    · {{ t('prospecting.found') }} <strong data-stat="found">{{ stats.found if stats else 0 }}</strong>
+    · {{ t('prospecting.reviewed') }} <strong data-stat="reviewed">{{ stats.reviewed|default(0) if stats else 0 }}</strong>
+    · {{ t('prospecting.qualified') }} <strong data-stat="qualified">{{ stats.qualified|default(0) if stats else 0 }}</strong>
+    · {{ t('prospecting.excluded') }} <strong data-stat="excluded">{{ stats.excluded|default(0) if stats else 0 }}</strong></p>
   <progress data-meter value="{{ campaign.search_progress }}" max="100" aria-label="{{ t('prospecting.progress') }}"></progress>
+  <p role="status" data-stat="stage_label">{% if campaign.search_stage and campaign.search_status == 'running' %}{{ t('prospecting.stage.' ~ campaign.search_stage) }}{% endif %}</p>
   <p data-search-result>{% if campaign.search_result %}{{ t('prospecting.result.' ~ campaign.search_result) }}{% endif %}</p>
+  <form method="post" action="/app/prospecting/campaigns/{{ campaign.id }}/stop-search" data-stop-search
+        {% if campaign.search_status not in ['queued', 'running'] %}hidden{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn" type="submit">{{ t('prospecting.stop_search') }}</button>
+  </form>
   <a data-prospecting-refresh href="/app/prospecting/campaigns/{{ campaign.id }}" hidden>{{ t('prospecting.refresh') }}</a>
   <p>{{ campaign.target }}</p>
   {% if campaign.goal %}<p><strong>{{ t('prospecting.goal') }}</strong> {{ campaign.goal }}</p>{% endif %}
   {% if campaign.offer %}<p><strong>{{ t('prospecting.offer') }}</strong> {{ campaign.offer }}</p>{% endif %}
-  <details>
+  <details {% if campaign.search_status == 'idle' %}open{% endif %}>
     <summary>{{ t('prospecting.edit_brief') }}</summary>
     <form class="prospectingForm" method="post" action="/app/prospecting/campaigns/{{ campaign.id }}/brief">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="brief-name">{{ t('prospecting.campaign_name') }}</label>
+      <input id="brief-name" name="name" type="text" maxlength="120" required value="{{ campaign.name }}">
       {% for field, label in [('target', 'campaign_target'), ('goal', 'goal'), ('offer', 'offer')] %}
       <label for="brief-{{ field }}">{{ t('prospecting.' ~ label) }}</label>
       <textarea id="brief-{{ field }}" name="{{ field }}" rows="2" maxlength="1200" required>{{ campaign[field]|default('') }}</textarea>
       {% endfor %}
-      <button class="btn" type="submit">{{ t('common.save') }}</button>
+      {% set options = campaign %}
+      {% include 'partials/prospecting_search_options.html' %}
+      <button class="btn" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('common.save') }}</button>
     </form>
   </details>
   {% if account and configured %}
   <form method="post" class="prospectingForm" action="/app/prospecting/campaigns/{{ campaign.id }}/search" data-prospecting-search>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="prospecting-keywords">{{ t('prospecting.search_keywords') }}</label>
-    <input id="prospecting-keywords" name="keywords" type="text" maxlength="220" placeholder="{{ t('prospecting.search_keywords_placeholder') }}">
-    <button class="btn btn-primary" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('prospecting.search') }}</button>
+    <input id="prospecting-keywords" name="keywords" type="text" maxlength="220" value="{{ campaign.search_keywords|default('') }}" placeholder="{{ t('prospecting.search_keywords_placeholder') }}">
+    <button class="btn btn-primary" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('prospecting.retry_search' if campaign.search_status in ['failed', 'stopped'] else 'prospecting.search') }}</button>
     <span role="status" data-prospecting-progress hidden>{{ t('prospecting.search_progress') }}</span>
   </form>
   <details>
@@ -43,21 +57,30 @@
   {% else %}<p>{{ t('prospecting.result.configuration') }}</p>{% endif %}
 </section>
 
-{% for added in [false, true] %}
-{% set rows = contacts|selectattr('added_at', 'ne' if added else 'equalto', none)|list %}
+{% for mode in ['suggestions', 'contacts', 'ignored'] %}
+{% set added = mode == 'contacts' %}
+{% set ignored = mode == 'ignored' %}
+{% set rows = contacts|selectattr('ignored_at')|list if ignored else contacts|rejectattr('ignored_at')|selectattr('added_at', 'ne' if added else 'equalto', none)|list %}
 {% if rows %}
 <section class="card prospectingCard" aria-labelledby="prospecting-contacts-{{ loop.index }}">
-  <h2 id="prospecting-contacts-{{ loop.index }}">{{ t('prospecting.contacts' if added else 'prospecting.suggestions') }}</h2>
-  <form class="prospectingForm" method="post" action="/app/prospecting/campaigns/{{ campaign.id }}/{{ 'send' if added else 'contacts' }}">
+  <h2 id="prospecting-contacts-{{ loop.index }}">{{ t('prospecting.' ~ mode) }}</h2>
+  {% set endpoint = '/app/prospecting/campaigns/' ~ campaign.id %}
+  <form class="prospectingForm" method="post" action="{{ endpoint }}/{{ 'ignore?restore=true' if ignored else ('send' if added else 'contacts') }}" data-prospect-table>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if added %}<input type="hidden" name="submission_id" value="{{ submission_id }}">{% endif %}
+    {% include 'partials/prospecting_table_filters.html' %}
     <div class="prospectingTableWrap">
       <table class="prospectingTable">
         <thead><tr><th scope="col">{{ t('prospecting.select') }}</th><th scope="col">{{ t('prospecting.contact_profile') }}</th><th scope="col">{{ t('prospecting.fit') }}</th>{% if added %}<th scope="col">{{ t('prospecting.delivery') }}</th>{% endif %}<th scope="col">{{ t('prospecting.personalized_message') }}</th><th scope="col">{{ t('common.actions') }}</th></tr></thead>
         <tbody>
           {% for contact in rows %}
-          <tr>
-            <td><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}" {% if added and (not account or not configured) %}disabled{% endif %}></td>
+          {% set message_status = t('prospecting.message_ready') if not contact.status and contact.draft_message else t('prospecting.status.' ~ (contact.status or 'new')) %}
+          <tr data-prospect-row data-name="{{ contact.display_name }}" data-query="{{ contact.display_name }} {{ contact.headline }} {{ contact.company|default('') }} {{ contact.location }} {{ contact.industry|default('') }}"
+              data-score="{{ contact.relevance if contact.reason else '' }}" data-date="{{ (contact.discovered_at or contact.added_at).isoformat() if contact.discovered_at or contact.added_at else '' }}"
+              data-status="{{ t('prospecting.ignored') if ignored else (message_status if added or contact.draft_message else t('prospecting.suggestions')) }}"
+              data-relation="{{ t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) }}"
+              data-location="{{ contact.location }}" data-industry="{{ contact.industry|default('') }}">
+            <td><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}"></td>
             <td>
               <div class="prospectingProfile">
                 <span class="prospectingAvatar" aria-hidden="true">
@@ -72,28 +95,32 @@
                   {% else %}
                   <a href="https://www.linkedin.com/in/{{ contact.profile_slug|urlencode }}" target="_blank" rel="noopener noreferrer">{{ contact.display_name }}</a>
                   {% endif %}
-                  <div>{{ contact.headline }}</div><small>{{ contact.location }}</small>
+                  <div>{{ contact.headline }}</div>
+                  {% if contact.company %}<div>{{ contact.company }}</div>{% endif %}
+                  <small>{{ contact.location }}{% if contact.industry %} · {{ contact.industry }}{% endif %}</small>
                 </div>
               </div>
             </td>
-            <td>{% if contact.reason %}<strong>{{ contact.relevance }}/100</strong><div>{{ contact.reason }}</div>{% else %}{{ t('prospecting.unranked') }}{% endif %}</td>
+            <td>{% if contact.reason %}<strong class="prospectScore prospectScore--{{ 'high' if contact.relevance >= 75 else ('medium' if contact.relevance >= 60 else 'low') }}">{{ contact.relevance }}/100</strong><div>{{ contact.reason }}</div>{% else %}{{ t('prospecting.unranked') }}{% endif %}</td>
             {% if added %}
             <td>
               <div>{{ t('prospecting.invitation.label') }} · {{ t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) }}</div>
-              <div>{{ t('prospecting.personalized_message') }} · {{ t('prospecting.status.' ~ (contact.status or 'new')) }}</div>
+              <div>{{ t('prospecting.personalized_message') }} · {{ message_status }}</div>
             </td>
             {% endif %}
-            {% set locked = contact.status in ['pending', 'sent', 'unknown'] %}
+            {% set locked = ignored or contact.status in ['pending', 'sent', 'unknown'] %}
             <td class="prospectingHook"><textarea name="message:{{ contact.profile_slug }}" rows="5" maxlength="3000" aria-label="{{ t('prospecting.personalized_message') }} · {{ contact.display_name }}" placeholder="{{ t('prospecting.hook_pending') }}" {% if locked %}readonly{% endif %}>{{ contact.draft_message|default('') }}</textarea></td>
             <td class="prospectingRowActions">
+              <a class="btn secondary tiny" href="{{ endpoint }}/prospects/{{ contact.profile_slug|urlencode }}">{{ t('prospecting.view_prospect') }}</a>
               {% if not locked %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/save-message">{{ t('prospecting.save_message') }}</button>{% endif %}
-              {% if not added %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.add_one') }}</button>{% endif %}
+              {% if not added and not ignored %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.add_one') }}</button>{% endif %}
+              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/ignore{{ '?restore=true' if ignored else '' }}">{{ t('prospecting.restore' if ignored else 'prospecting.ignore') }}</button>
               {% if added and account and configured %}
               {% if contact.invitation_status in [none, 'failed'] %}
-              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations">{{ t('prospecting.invitation.send_one') }}</button>
+              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations">{{ t('prospecting.prepare.invitation') }}</button>
               {% endif %}
               {% if not locked %}
-              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.send_one') }}</button>
+              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.prepare.message') }}</button>
               {% endif %}
               {% endif %}
             </td>
@@ -102,21 +129,32 @@
         </tbody>
       </table>
     </div>
+    <p data-prospect-empty hidden>{{ t('prospecting.no_filtered') }}</p>
+    <div class="prospectingActions" data-prospect-paging hidden>
+      <button class="btn" type="button" data-prospect-page="-1">{{ t('prospecting.previous_page') }}</button>
+      <span data-prospect-page-label data-label="{{ t('prospecting.page_count', page='{page}', total='{total}') }}"></span>
+      <button class="btn" type="button" data-prospect-page="1">{{ t('prospecting.next_page') }}</button>
+    </div>
+    <div data-prospect-bulk>
     {% if added and account and configured %}
     <p>{{ t('prospecting.campaign_message_hint', count=max_recipients) }}</p>
     <label for="prospecting-invitation-note">{{ t('prospecting.invitation.note') }}</label>
     <textarea id="prospecting-invitation-note" name="note" rows="2" maxlength="300" aria-describedby="prospecting-invitation-help"></textarea>
     <p id="prospecting-invitation-help">{{ t('prospecting.invitation.hint', count=max_recipients) }}</p>
     <div class="prospectingActions">
-      <button class="btn" type="submit" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations">{{ t('prospecting.invitation.send_selected') }}</button>
+      <button class="btn" type="submit" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations">{{ t('prospecting.prepare.invitations') }}</button>
       <button class="btn" type="submit" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations?refresh=true">{{ t('prospecting.invitation.refresh') }}</button>
       <button class="btn" type="submit" formaction="/app/prospecting/campaigns/{{ campaign.id }}/draft-messages">{{ t('prospecting.draft_messages') }}</button>
-      <button class="btn btn-primary" type="submit">{{ t('prospecting.send') }}</button>
+      <button class="btn btn-primary" type="submit">{{ t('prospecting.prepare.messages') }}</button>
     </div>
-    {% elif not added %}
+    {% elif not added and not ignored %}
     <button class="btn btn-primary" type="submit">{{ t('prospecting.add_contacts') }}</button>
-    <button class="btn" type="button" data-select-prospects>{{ t('prospecting.select_all') }}</button>
     {% endif %}
+    <div class="prospectingActions">
+      <button class="btn" type="submit" formaction="{{ endpoint }}/ignore{{ '?restore=true' if ignored else '' }}">{{ t('prospecting.restore_selected' if ignored else 'prospecting.ignore_selected') }}</button>
+      <button class="btn" type="submit" formaction="{{ endpoint }}/export">{{ t('prospecting.export_csv') }}</button>
+    </div>
+    </div>
   </form>
 </section>
 {% endif %}

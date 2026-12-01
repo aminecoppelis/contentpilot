@@ -1,13 +1,18 @@
 """LinkedIn account linking and outreach from SocialAI."""
 import asyncio
+import csv
 import hmac
+import io
+import json
 import re
-from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode, urlsplit
-from uuid import UUID, uuid4, uuid5
+import time
+from datetime import datetime, time as datetime_time, timedelta, timezone
+from urllib.parse import quote, urlencode, urlsplit
+from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from asyncpg import UniqueViolationError
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
@@ -17,7 +22,7 @@ from app.dependencies.auth import require_admin
 from app.i18n import resolve_locale, translate
 from app.public_origin import resolve_public_origin
 from app.security import new_oauth_state, oauth_state_hash
-from app.services import ai, unipile
+from app.services import ai, prospecting_queue, unipile
 from app.templating import templates
 
 
@@ -27,7 +32,21 @@ PROVIDER = 'unipile_linkedin'
 ACCOUNT_ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
 # Allow two 25-second Unipile calls per recipient within the proxy's 300-second timeout.
 MAX_RECIPIENTS = 5
+CONFIRMATION_TTL = 900
 photo_requests = asyncio.Semaphore(3)
+
+
+async def search_options(request: Request, search_criteria: str = Form(default='', max_length=1200),
+                         search_exclusions: str = Form(default='', max_length=1200),
+                         search_max_profiles: int | None = Form(default=None, ge=1, le=30),
+                         search_min_score: int | None = Form(default=None, ge=0, le=100)):
+    form = await request.form()
+    return {
+        'search_criteria': search_criteria.strip() if 'search_criteria' in form else None,
+        'search_exclusions': search_exclusions.strip() if 'search_exclusions' in form else None,
+        'search_max_profiles': search_max_profiles,
+        'search_min_score': search_min_score,
+    }
 
 
 class ConnectionNotification(BaseModel):
@@ -48,20 +67,71 @@ def check_form(request, user, csrf):
         raise HTTPException(403)
 
 
-def notice(status, campaign_id=None):
+def notice(status, campaign_id=None, slug=None):
     location = f'{PAGE}/campaigns/{campaign_id}' if campaign_id else PAGE
+    if campaign_id and slug:
+        location += '/prospects/' + quote(slug, safe='')
     location += '?' + urlencode({'result': status})
     return RedirectResponse(location, status_code=303)
 
 
+async def outreach_confirmation(request, user, csrf, account, campaign_id, *, confirmation,
+                                kind, payload, recipients, blocked=(), spread=False):
+    """Bind the final POST to the exact action and texts shown in the preview."""
+    now = int(time.time())
+    settings = get_settings()
+    key = request.cookies.get(settings.session_cookie_name)
+    if not key:
+        raise HTTPException(403)
+    async with get_pool().acquire() as conn:
+        quota = await prospecting_queue.quota_for(conn, account['unipile_account_id'], kind)
+
+    def signature(expires):
+        body = json.dumps([
+            'prospecting-confirmation', str(user.id), str(user.active_workspace_id), str(campaign_id),
+            account['unipile_account_id'], request.url.path, kind, expires, payload,
+        ], sort_keys=True, ensure_ascii=False)
+        return hmac.digest(key.encode(), body.encode(), 'sha256').hex()
+
+    if confirmation:
+        match = re.fullmatch(r'(\d{1,12})\.([0-9a-f]{64})', confirmation)
+        if match:
+            expires = int(match[1])
+            if not (now <= expires <= now + CONFIRMATION_TTL and hmac.compare_digest(signature(expires), match[2])):
+                return notice('confirmation_expired', campaign_id)
+            if quota['limit'] and (spread or len(recipients) <= quota['remaining']):
+                return None
+        else:
+            return notice('confirmation_expired', campaign_id)
+
+    expires = now + CONFIRMATION_TTL
+    fields = [(name, value) for name, values in payload.items()
+              for value in (values if isinstance(values, list) else [values])]
+    campaign_url = f'{PAGE}/campaigns/{campaign_id}' if campaign_id else PAGE
+    return templates.TemplateResponse(request, 'prospecting_confirmation.html', {
+        'auth_user': user, 'active_nav': 'prospecting', 'action': request.url.path,
+        'campaign_url': campaign_url, 'kind': kind, 'account': account, 'recipients': recipients,
+        'blocked': blocked, 'fields': fields, 'csrf': csrf, 'confirmation': f'{expires}.{signature(expires)}',
+        'quota': quota, 'needs_spread': len(recipients) > quota['remaining'],
+    }, headers={'Cache-Control': 'no-store'})
+
+
+def normalize_outreach_text(text):
+    return text.replace('\r\n', '\n').replace('\r', '\n').strip()
+
+
 async def connected_account(conn, user):
-    return await conn.fetchrow('''SELECT unipile_account_id, display_name
-        FROM public.linkedin_prospecting_accounts WHERE user_id=$1::uuid AND workspace_id=$2::uuid''',
+    return await conn.fetchrow('''SELECT a.unipile_account_id, a.display_name, s.tone, s.signature
+        FROM public.linkedin_prospecting_accounts a LEFT JOIN public.linkedin_outreach_settings s
+          ON s.account_id=a.unipile_account_id
+        WHERE a.user_id=$1::uuid AND a.workspace_id=$2::uuid''',
         user.id, user.active_workspace_id)
 
 
 async def owned_campaign(conn, user, campaign_id):
-    campaign = await conn.fetchrow('''SELECT id, name, target, goal, offer, search_status, search_progress, search_result
+    campaign = await conn.fetchrow('''SELECT id, name, target, goal, offer, search_keywords, search_status,
+        search_progress, search_result, search_stage, search_criteria, search_exclusions,
+        search_max_profiles, search_min_score, search_run_id
         FROM public.linkedin_prospecting_campaigns
         WHERE id=$1 AND user_id=$2::uuid AND workspace_id=$3::uuid''', campaign_id, user.id, user.active_workspace_id)
     if not campaign:
@@ -84,6 +154,61 @@ async def new_campaign(request: Request, user=Depends(require_admin)):
 @router.get('/prospecting/campaigns/{campaign_id}', response_class=HTMLResponse)
 async def campaign_detail(request: Request, campaign_id: UUID, result: str = '', user=Depends(require_admin)):
     return await render_page(request, user, result, campaign_id, view='detail')
+
+
+@router.get('/prospecting/campaigns/{campaign_id}/prospects/{slug}', response_class=HTMLResponse)
+async def prospect_detail(request: Request, campaign_id: UUID, slug: str, result: str = '',
+                          user=Depends(require_admin)):
+    async with get_pool().acquire() as conn:
+        campaign = await owned_campaign(conn, user, campaign_id)
+        account = await connected_account(conn, user)
+        account_id = account['unipile_account_id'] if account else None
+        contact = await conn.fetchrow('''SELECT c.*, i.status AS invitation_status, i.updated_at AS invitation_updated_at
+            FROM public.linkedin_prospecting_contacts c
+            LEFT JOIN public.linkedin_prospecting_invitations i ON i.provider_id=c.provider_id AND i.account_id=$3
+            WHERE c.campaign_id=$1 AND c.profile_slug=$2 AND (c.ignored_at IS NOT NULL OR c.added_at IS NOT NULL
+              OR (c.is_qualified AND ($4::uuid IS NULL OR c.qualification_run_id=$4)))''',
+            campaign_id, slug, account_id, campaign.get('search_run_id'))
+        if not contact:
+            raise HTTPException(404)
+        history = await conn.fetch('''SELECT status, failure_reason, upstream_status, created_at
+            FROM public.linkedin_prospecting_messages
+            WHERE campaign_id=$1 AND profile_slug=$2 ORDER BY created_at DESC LIMIT 20''', campaign_id, slug)
+
+    profile, posts = {}, []
+    opaque = unipile.is_opaque_linkedin_id(slug)
+    if account_id and unipile.api_origin() and not opaque:
+        async with photo_requests:
+            try:
+                profile = await asyncio.wait_for(unipile.get_profile(account_id, slug, detailed=True), timeout=12)
+            except (unipile.UnipileError, asyncio.TimeoutError):
+                pass
+        provider_id = unipile.linkedin_provider_id(profile)
+        if provider_id and profile.get('posts_count') != 0:
+            async with photo_requests:
+                try:
+                    response = await asyncio.wait_for(unipile.recent_profile_posts(account_id, provider_id), timeout=8)
+                    items = response.get('data') or response.get('items')
+                    if isinstance(items, list):
+                        for item in items[:3]:
+                            text = item.get('text') if isinstance(item, dict) else None
+                            if isinstance(text, str) and text.strip():
+                                posts.append(text.strip()[:360])
+                except (unipile.UnipileError, asyncio.TimeoutError):
+                    pass
+    connected = unipile.linkedin_connected(profile) or contact.get('invitation_status') == 'connected'
+    scores = contact.get('criterion_scores') or {}
+    if isinstance(scores, str):
+        scores = json.loads(scores)
+    return templates.TemplateResponse(request, 'prospecting_prospect.html', {
+        'auth_user': user, 'active_nav': 'prospecting', 'campaign': campaign, 'contact': contact,
+        'profile': unipile.linkedin_profile_sections(profile), 'posts': posts, 'history': history, 'scores': scores,
+        'profile_loaded': bool(profile), 'opaque': opaque, 'connected': connected,
+        'photo': unipile.linkedin_photo(profile) or contact.get('photo_url'),
+        'can_outreach': bool(account_id and unipile.api_origin() and contact['added_at'] and not contact['ignored_at'] and not opaque),
+        'locked': bool(history and history[0]['status'] in ('pending', 'sent', 'unknown')),
+        'csrf': form_token(request, user), 'submission_id': uuid4(), 'result': result,
+    }, headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/prospecting/campaigns/{campaign_id}/photos/{slug}', include_in_schema=False)
@@ -111,13 +236,20 @@ async def contact_photo(campaign_id: UUID, slug: str, user=Depends(require_admin
 
 
 async def campaign_statistics(conn, user, campaign_id=None):
-    return await conn.fetch('''SELECT c.id, c.name, c.search_status, c.search_progress, c.search_result,
-        count(p.profile_slug)::int AS found, count(p.added_at)::int AS added,
+    return await conn.fetch('''SELECT c.id, c.name, c.search_status, c.search_progress, c.search_result, c.search_stage,
+        count(p.profile_slug) FILTER (WHERE c.search_run_id IS NULL OR p.qualification_run_id=c.search_run_id)::int AS found,
+        count(p.profile_slug) FILTER (WHERE p.is_qualified AND
+            (c.search_run_id IS NULL OR p.qualification_run_id=c.search_run_id))::int AS qualified,
+        count(p.profile_slug) FILTER (WHERE p.review_completed AND p.qualification_run_id=c.search_run_id)::int AS reviewed,
+        count(p.profile_slug) FILTER (WHERE p.review_completed AND NOT p.is_qualified
+            AND p.qualification_run_id=c.search_run_id)::int AS excluded,
+        count(p.added_at)::int AS added,
         count(*) FILTER (WHERE p.added_at IS NOT NULL AND invitation.status='invited')::int AS invited,
         count(*) FILTER (WHERE p.added_at IS NOT NULL AND invitation.status='connected')::int AS connected,
         count(*) FILTER (WHERE delivery.status='sent')::int AS sent,
         count(*) FILTER (WHERE delivery.status='failed')::int AS failed,
-        count(*) FILTER (WHERE delivery.status IN ('pending','unknown'))::int AS review
+        count(*) FILTER (WHERE delivery.status IN ('pending','unknown'))::int AS review,
+        coalesce(max(outreach.replies),0)::int AS replies
         FROM public.linkedin_prospecting_campaigns c
         LEFT JOIN public.linkedin_prospecting_contacts p ON p.campaign_id=c.id
         LEFT JOIN public.linkedin_prospecting_accounts a ON a.user_id=c.user_id AND a.workspace_id=c.workspace_id
@@ -126,6 +258,8 @@ async def campaign_statistics(conn, user, campaign_id=None):
         LEFT JOIN LATERAL (SELECT m.status FROM public.linkedin_prospecting_messages m
             WHERE m.campaign_id=p.campaign_id AND m.profile_slug=p.profile_slug
             ORDER BY m.created_at DESC LIMIT 1) delivery ON true
+        LEFT JOIN LATERAL (SELECT count(DISTINCT j.profile_slug)::int AS replies
+            FROM public.linkedin_outreach_jobs j WHERE j.campaign_id=c.id AND j.replied_at IS NOT NULL) outreach ON true
         WHERE c.user_id=$1::uuid AND c.workspace_id=$2::uuid AND ($3::uuid IS NULL OR c.id=$3)
         GROUP BY c.id ORDER BY c.created_at DESC, c.id DESC''', user.id, user.active_workspace_id, campaign_id)
 
@@ -137,11 +271,14 @@ async def search_progress(request: Request, campaign_id: UUID | None = None, use
     if campaign_id and not rows:
         raise HTTPException(404)
     response = []
+    locale = resolve_locale(request)
     for row in rows:
         entry = dict(row)
         entry['id'] = str(row['id'])
-        entry['status_label'] = translate('prospecting.search_status.' + row['search_status'], resolve_locale(request))
-        entry['result_label'] = translate('prospecting.result.' + row['search_result'], resolve_locale(request)) if row['search_result'] else ''
+        entry['status_label'] = translate('prospecting.search_status.' + row['search_status'], locale)
+        entry['result_label'] = translate('prospecting.result.' + row['search_result'], locale) if row['search_result'] else ''
+        stage = row.get('search_stage')
+        entry['stage_label'] = translate('prospecting.stage.' + stage, locale) if stage and row['search_status'] == 'running' else ''
         response.append(entry)
     return JSONResponse(response, headers={'Cache-Control': 'no-store'})
 
@@ -159,8 +296,10 @@ async def render_page(request, user, result, campaign_id=None, brief=None, view=
             ) delivery ON true
             LEFT JOIN public.linkedin_prospecting_invitations invitation
                 ON invitation.provider_id=c.provider_id AND invitation.account_id=$2
-            WHERE c.campaign_id=$1 ORDER BY relevance DESC, display_name, profile_slug''',
-            campaign_id, account['unipile_account_id'] if account else None) if campaign else []
+            WHERE c.campaign_id=$1 AND (c.ignored_at IS NOT NULL OR c.added_at IS NOT NULL OR (c.is_qualified AND
+                ($3::uuid IS NULL OR c.qualification_run_id=$3)))
+            ORDER BY relevance DESC, display_name, profile_slug''',
+            campaign_id, account['unipile_account_id'] if account else None, campaign.get('search_run_id')) if campaign else []
         history = await conn.fetch('''SELECT m.profile_slug, m.status, m.created_at, m.failure_reason,
             m.upstream_status, c.display_name
             FROM public.linkedin_prospecting_messages m
@@ -182,50 +321,81 @@ async def render_page(request, user, result, campaign_id=None, brief=None, view=
 @router.post('/prospecting/campaigns/draft')
 async def draft_campaign(request: Request, csrf: str = Form(), name: str = Form(default='', max_length=120),
                          target: str = Form(default='', max_length=1200), goal: str = Form(default='', max_length=1200),
-                         offer: str = Form(default='', max_length=1200), user=Depends(require_admin)):
+                         offer: str = Form(default='', max_length=1200), offer_prompt: str = Form(default='', max_length=1200),
+                         keywords: str = Form(default='', max_length=220), options=Depends(search_options),
+                         user=Depends(require_admin)):
     check_form(request, user, csrf)
     brief = {'name': name.strip(), 'target': target.strip(), 'goal': goal.strip(), 'offer': offer.strip()}
-    if not brief['target']:
-        return await render_page(request, user, 'draft_target_required', brief=brief, view='new')
+    form = {**brief, **options, 'offer_prompt': offer_prompt.strip(), 'keywords': keywords.strip()}
+    if not any((form['offer_prompt'], brief['target'], brief['offer'])):
+        return await render_page(request, user, 'draft_target_required', brief=form, view='new')
+    if form['offer_prompt']:
+        brief['offer_prompt'] = form['offer_prompt']
     try:
         draft = await asyncio.wait_for(ai.draft_prospecting_campaign(brief, resolve_locale(request)), timeout=45)
     except (ai.AIGenerationError, httpx.HTTPError, asyncio.TimeoutError):
-        return await render_page(request, user, 'draft_failed', brief=brief, view='new')
-    return await render_page(request, user, 'campaign_draft_ready', brief=draft, view='new')
+        return await render_page(request, user, 'draft_failed', brief=form, view='new')
+    if draft.get('questions'):
+        return await render_page(request, user, '', brief={**form, 'questions': draft['questions']}, view='new')
+    generated = [key for key, value in draft.items() if value != form.get(key)]
+    return await render_page(request, user, 'campaign_draft_ready',
+                             brief={**form, **draft, 'generated': generated}, view='new')
 
 
 @router.post('/prospecting/campaigns')
 async def create_campaign(request: Request, csrf: str = Form(), name: str = Form(max_length=120),
                           target: str = Form(max_length=1200), goal: str = Form(default='', max_length=1200),
-                          offer: str = Form(default='', max_length=1200), user=Depends(require_admin)):
+                          offer: str = Form(default='', max_length=1200), keywords: str = Form(default='', max_length=220),
+                          offer_prompt: str = Form(default='', max_length=1200),
+                          intent: str = Form(default='save', pattern='^(save|launch)$'),
+                          options=Depends(search_options), user=Depends(require_admin)):
     check_form(request, user, csrf)
-    if not name.strip() or not target.strip():
-        return notice('campaign_required')
+    launch = intent == 'launch'
+    brief = {'name': name.strip(), 'target': target.strip(), 'goal': goal.strip(), 'offer': offer.strip(),
+             'keywords': keywords.strip(), 'offer_prompt': offer_prompt.strip(), **options}
+    if not brief['name'] or (launch and not all(brief[key] for key in ('target', 'goal', 'offer'))):
+        return await render_page(request, user, 'brief_required' if brief['name'] else 'campaign_name_required',
+                                 brief=brief, view='new')
+    if launch and not unipile.api_origin():
+        return await render_page(request, user, 'configuration', brief=brief, view='new')
     async with get_pool().acquire() as conn:
         campaign_id = await conn.fetchval('''INSERT INTO public.linkedin_prospecting_campaigns
-            (user_id, workspace_id, name, target, goal, offer, search_status, search_locale)
-            VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,
-                CASE WHEN $7::boolean AND EXISTS (SELECT 1 FROM public.linkedin_prospecting_accounts
-                    WHERE user_id=$1::uuid AND workspace_id=$2::uuid) THEN 'queued' ELSE 'idle' END,$8) RETURNING id''',
-            user.id, user.active_workspace_id, name.strip(), target.strip(), goal.strip(), offer.strip(),
-            bool(unipile.api_origin()), resolve_locale(request))
-    return notice('campaign_created')
+            (user_id, workspace_id, name, target, goal, offer, search_criteria, search_exclusions,
+             search_max_profiles, search_min_score, search_status, search_locale, search_keywords)
+            SELECT $1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::text,$7::text,$8::text,$9::int,$10::int,
+                   $11::text,$12::text,$13::text
+            WHERE $11::text != 'queued' OR EXISTS (SELECT 1 FROM public.linkedin_prospecting_accounts
+                WHERE user_id=$1::uuid AND workspace_id=$2::uuid)
+            RETURNING id''',
+            user.id, user.active_workspace_id, brief['name'], brief['target'], brief['goal'],
+            brief['offer'] or brief['offer_prompt'],
+            options['search_criteria'] or '', options['search_exclusions'] or '',
+            options['search_max_profiles'] or 30, 60 if options['search_min_score'] is None else options['search_min_score'],
+            'queued' if launch else 'idle', resolve_locale(request), brief['keywords'])
+    if not campaign_id:
+        return await render_page(request, user, 'not_connected', brief=brief, view='new')
+    return notice('search_queued' if launch else 'campaign_created', campaign_id)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/brief')
 async def update_campaign_brief(request: Request, campaign_id: UUID, csrf: str = Form(),
                                target: str = Form(max_length=1200), goal: str = Form(max_length=1200),
-                               offer: str = Form(max_length=1200), user=Depends(require_admin)):
+                               offer: str = Form(max_length=1200), name: str | None = Form(default=None, max_length=120),
+                               options=Depends(search_options), user=Depends(require_admin)):
     check_form(request, user, csrf)
     brief = [value.strip() for value in (target, goal, offer)]
     if not all(brief):
         return notice('brief_required', campaign_id)
     async with get_pool().acquire() as conn:
         await owned_campaign(conn, user, campaign_id)
-        await conn.execute('''UPDATE public.linkedin_prospecting_campaigns SET target=$2, goal=$3, offer=$4
-            WHERE id=$1 AND user_id=$5::uuid AND workspace_id=$6::uuid''',
-            campaign_id, *brief, user.id, user.active_workspace_id)
-    return notice('brief_saved', campaign_id)
+        updated = await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
+            SET target=$2, goal=$3, offer=$4, name=COALESCE(NULLIF($7,''),name),
+                search_criteria=COALESCE($8,search_criteria), search_exclusions=COALESCE($9,search_exclusions),
+                search_max_profiles=COALESCE($10,search_max_profiles), search_min_score=COALESCE($11,search_min_score)
+            WHERE id=$1 AND user_id=$5::uuid AND workspace_id=$6::uuid
+              AND search_status NOT IN ('queued','running')''',
+            campaign_id, *brief, user.id, user.active_workspace_id, (name or '').strip(), *options.values())
+    return notice('search_busy' if updated == 'UPDATE 0' else 'brief_saved', campaign_id)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/search')
@@ -233,13 +403,28 @@ async def search_campaign(request: Request, campaign_id: UUID, csrf: str = Form(
                           keywords: str = Form(default='', max_length=220), user=Depends(require_admin)):
     check_form(request, user, csrf)
     async with get_pool().acquire() as conn:
-        await owned_campaign(conn, user, campaign_id)
+        campaign = await owned_campaign(conn, user, campaign_id)
+        if not campaign['target'].strip():
+            return notice('brief_required', campaign_id)
         if not await connected_account(conn, user):
             return notice('not_connected', campaign_id)
         await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
-            SET search_status='queued', search_progress=0, search_result='', search_keywords=$2, search_locale=$3
+            SET search_status='queued', search_progress=0, search_result='', search_stage='', search_keywords=$2, search_locale=$3
             WHERE id=$1 AND search_status NOT IN ('queued','running')''', campaign_id, keywords.strip(), resolve_locale(request))
     return notice('search_queued', campaign_id)
+
+
+@router.post('/prospecting/campaigns/{campaign_id}/stop-search')
+async def stop_search(request: Request, campaign_id: UUID, csrf: str = Form(), user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    async with get_pool().acquire() as conn:
+        await owned_campaign(conn, user, campaign_id)
+        await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
+            SET search_status='stopped', search_result='search_stopped', search_lease=NULL
+            WHERE id=$1 AND user_id=$2::uuid AND workspace_id=$3::uuid
+              AND search_status IN ('queued','running')''',
+            campaign_id, user.id, user.active_workspace_id)
+    return RedirectResponse(f'{PAGE}/campaigns/{campaign_id}', status_code=303)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/contacts')
@@ -260,35 +445,90 @@ async def add_contacts(request: Request, campaign_id: UUID, csrf: str = Form(),
         updated = await conn.execute('''UPDATE public.linkedin_prospecting_contacts AS contact
             SET added_at=now(), draft_message=COALESCE(selected.draft, contact.draft_message)
             FROM unnest($2::text[], $3::text[]) AS selected(slug, draft)
-            WHERE contact.campaign_id=$1 AND contact.added_at IS NULL AND contact.profile_slug=selected.slug''',
+            WHERE contact.campaign_id=$1 AND contact.added_at IS NULL AND contact.ignored_at IS NULL
+              AND contact.profile_slug=selected.slug
+              AND contact.is_qualified AND EXISTS (
+                  SELECT 1 FROM public.linkedin_prospecting_campaigns c WHERE c.id=contact.campaign_id
+                  AND (c.search_run_id IS NULL OR c.search_run_id=contact.qualification_run_id)
+              )''',
             campaign_id, selected, drafts)
     return notice('contacts_added' if updated != 'UPDATE 0' else 'pick_contacts', campaign_id)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/save-message')
 async def save_message(request: Request, campaign_id: UUID, csrf: str = Form(),
-                       single: str = Form(max_length=160), user=Depends(require_admin)):
+                       single: str = Form(max_length=160), detail: bool = False, user=Depends(require_admin)):
     check_form(request, user, csrf)
     form = await request.form()
     message = form.get(f'message:{single}')
     if not isinstance(message, str) or not 0 < len(message.strip()) <= 3000:
-        return notice('personalized_messages_required', campaign_id)
+        return notice('personalized_messages_required', campaign_id, single if detail else None)
     async with get_pool().acquire() as conn:
         await owned_campaign(conn, user, campaign_id)
         updated = await conn.execute('''UPDATE public.linkedin_prospecting_contacts AS contact SET draft_message=$3
-            WHERE campaign_id=$1 AND profile_slug=$2 AND NOT EXISTS (
+            WHERE campaign_id=$1 AND profile_slug=$2 AND ignored_at IS NULL AND NOT EXISTS (
                 SELECT 1 FROM public.linkedin_prospecting_messages AS delivery
                 WHERE delivery.campaign_id=contact.campaign_id AND delivery.profile_slug=contact.profile_slug
                   AND delivery.status IN ('pending', 'sent', 'unknown')
             )''', campaign_id, single, message.strip())
-    return notice('message_saved' if updated != 'UPDATE 0' else 'message_unavailable', campaign_id)
+    return notice('message_saved' if updated != 'UPDATE 0' else 'message_unavailable', campaign_id, single if detail else None)
+
+
+@router.post('/prospecting/campaigns/{campaign_id}/ignore')
+async def ignore_contacts(request: Request, campaign_id: UUID, csrf: str = Form(), restore: bool = False,
+                          slugs: list[str] = Form(default=[]), single: str = Form(default='', max_length=160),
+                          user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    selected = [single] if single else list(dict.fromkeys(slugs))
+    if not selected:
+        return notice('pick_contacts', campaign_id)
+    async with get_pool().acquire() as conn:
+        await owned_campaign(conn, user, campaign_id)
+        result = await conn.execute('''UPDATE public.linkedin_prospecting_contacts
+            SET ignored_at=CASE WHEN $3::boolean THEN NULL ELSE now() END
+            WHERE campaign_id=$1 AND profile_slug=ANY($2::text[])
+              AND (ignored_at IS NOT NULL)=$3''', campaign_id, selected, restore)
+    return notice('pick_contacts' if result == 'UPDATE 0' else ('contacts_restored' if restore else 'contacts_ignored'),
+                  campaign_id)
+
+
+@router.post('/prospecting/campaigns/{campaign_id}/export')
+async def export_contacts(request: Request, campaign_id: UUID, csrf: str = Form(),
+                          slugs: list[str] = Form(default=[]), user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    if not slugs:
+        return notice('pick_contacts', campaign_id)
+    async with get_pool().acquire() as conn:
+        await owned_campaign(conn, user, campaign_id)
+        rows = await conn.fetch('''SELECT profile_slug, display_name, headline, company, location, industry,
+            relevance, reason FROM public.linkedin_prospecting_contacts
+            WHERE campaign_id=$1 AND profile_slug=ANY($2::text[]) ORDER BY display_name, profile_slug''',
+            campaign_id, list(dict.fromkeys(slugs)))
+    output = io.StringIO()
+    writer = csv.writer(output)
+    locale = resolve_locale(request)
+    writer.writerow([translate('prospecting.' + key, locale) for key in
+                     ('contact_profile', 'job_title', 'company', 'location', 'industry', 'score', 'fit', 'linkedin_profile')])
+    for row in rows:
+        slug = row['profile_slug']
+        link = '' if unipile.is_opaque_linkedin_id(slug) else 'https://www.linkedin.com/in/' + slug
+        values = [row['display_name'], row['headline'], row['company'], row['location'], row['industry'],
+                  row['relevance'] if row['reason'] else '', row['reason'], link]
+        writer.writerow(["'" + value if isinstance(value, str) and
+                         (value.lstrip().startswith(('=', '+', '-', '@')) or value.startswith(('\t', '\r', '\n')))
+                         else value for value in values])
+    return Response('\ufeff' + output.getvalue(), media_type='text/csv',
+                    headers={'Content-Disposition': 'attachment; filename="prospects.csv"', 'Cache-Control': 'no-store'})
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/draft-messages')
 async def draft_messages(request: Request, campaign_id: UUID, csrf: str = Form(),
-                         slugs: list[str] = Form(default=[]), user=Depends(require_admin)):
+                         slugs: list[str] = Form(default=[]), single: str = Form(default='', max_length=160),
+                         tone: str = Form(default='', pattern='^(|formal|friendly|direct|casual)$'),
+                         detail: bool = False, user=Depends(require_admin)):
     check_form(request, user, csrf)
-    slugs = list(dict.fromkeys(slugs))
+    slugs = [single] if single else list(dict.fromkeys(slugs))
+    destination = single if detail else None
     if not slugs:
         return notice('pick_contacts', campaign_id)
     if len(slugs) > MAX_RECIPIENTS:
@@ -297,14 +537,15 @@ async def draft_messages(request: Request, campaign_id: UUID, csrf: str = Form()
         campaign = await owned_campaign(conn, user, campaign_id)
         account = await connected_account(conn, user)
         contacts = await conn.fetch('''SELECT profile_slug, display_name, headline, location
-            FROM public.linkedin_prospecting_contacts WHERE campaign_id=$1 AND added_at IS NOT NULL
-              AND profile_slug=ANY($2::text[]) ORDER BY profile_slug''', campaign_id, slugs)
+            FROM public.linkedin_prospecting_contacts c WHERE campaign_id=$1 AND ignored_at IS NULL
+              AND (added_at IS NOT NULL OR (is_qualified AND ($3::uuid IS NULL OR qualification_run_id=$3)))
+              AND profile_slug=ANY($2::text[]) ORDER BY profile_slug''', campaign_id, slugs, campaign.get('search_run_id'))
     if not account:
-        return notice('not_connected', campaign_id)
+        return notice('not_connected', campaign_id, destination)
     if len(contacts) != len(slugs):
-        return notice('pick_contacts', campaign_id)
+        return notice('pick_contacts', campaign_id, destination)
     if not campaign['goal'] or not campaign['offer']:
-        return notice('brief_required', campaign_id)
+        return notice('brief_required', campaign_id, destination)
 
     async def describe(contact):
         profile = {}
@@ -320,29 +561,35 @@ async def draft_messages(request: Request, campaign_id: UUID, csrf: str = Form()
 
     profiles = await asyncio.gather(*(describe(contact) for contact in contacts))
     brief = {key: campaign[key] for key in ('target', 'goal', 'offer')}
+    brief['tone'] = tone or account.get('tone') or prospecting_queue.DEFAULTS['tone']
     try:
         generated = await asyncio.wait_for(ai.draft_prospecting_messages(
             brief, [{'index': i, **profile} for i, profile in enumerate(profiles)], resolve_locale(request)), timeout=50)
     except (ai.AIGenerationError, httpx.HTTPError, asyncio.TimeoutError):
-        return notice('draft_failed', campaign_id)
+        return notice('draft_failed', campaign_id, destination)
     drafts = {}
     for item in generated:
         if not isinstance(item, dict):
             continue
         i, message = item.get('index'), item.get('text')
         if type(i) is int and 0 <= i < len(contacts) and isinstance(message, str) and 0 < len(message.strip()) <= 3000:
-            drafts.setdefault(contacts[i]['profile_slug'], message.strip())
+            drafts.setdefault(contacts[i]['profile_slug'],
+                              prospecting_queue.signed_draft(message.strip(), account.get('signature') or ''))
     if len(drafts) != len(contacts):
-        return notice('draft_failed', campaign_id)
+        return notice('draft_failed', campaign_id, destination)
     async with get_pool().acquire() as conn:
         await conn.executemany('''UPDATE public.linkedin_prospecting_contacts AS contact SET draft_message=$3
-            WHERE campaign_id=$1 AND profile_slug=$2 AND added_at IS NOT NULL AND NOT EXISTS (
+            WHERE campaign_id=$1 AND profile_slug=$2 AND ignored_at IS NULL
+              AND (added_at IS NOT NULL OR (is_qualified AND EXISTS (
+                SELECT 1 FROM public.linkedin_prospecting_campaigns c WHERE c.id=contact.campaign_id
+                AND (c.search_run_id IS NULL OR c.search_run_id=contact.qualification_run_id)
+              ))) AND NOT EXISTS (
                 SELECT 1 FROM public.linkedin_prospecting_messages AS delivery
                 WHERE delivery.campaign_id=contact.campaign_id AND delivery.profile_slug=contact.profile_slug
                   AND delivery.status IN ('pending', 'sent', 'unknown')
             )''',
             [(campaign_id, slug, message) for slug, message in drafts.items()])
-    return notice('message_drafts_ready', campaign_id)
+    return notice('message_drafts_ready', campaign_id, destination)
 
 
 @router.post('/prospecting/connect')
@@ -440,6 +687,66 @@ async def notify(event: ConnectionNotification):
     return Response(status_code=204)
 
 
+@router.post('/prospecting/events', include_in_schema=False)
+async def outreach_event(request: Request):
+    secret = get_settings().unipile_webhook_secret
+    header = request.headers.get('unipile-signature', '')
+    parts = dict(part.split('=', 1) for part in header.split(',') if '=' in part)
+    stamp, supplied = parts.get('t', ''), parts.get('v0', '')
+    if (not secret or not re.fullmatch(r'[0-9]{1,12}', stamp) or
+            not re.fullmatch(r'[0-9a-f]{64}', supplied) or abs(time.time() - int(stamp)) > 300):
+        raise HTTPException(401)
+    raw = await request.body()
+    if len(raw) > 256_000:
+        raise HTTPException(413)
+    expected = hmac.digest(secret.encode(), stamp.encode() + b'.' + raw, 'sha256').hex()
+    if not hmac.compare_digest(expected, supplied):
+        raise HTTPException(401)
+    try:
+        event = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(422) from None
+    if not isinstance(event, dict):
+        raise HTTPException(422)
+    event_id, account_id, kind, payload = (event.get(key) for key in ('id', 'account_id', 'type', 'payload'))
+    provider = event.get('account_provider')
+    if not isinstance(provider, str) or provider.lower() != 'linkedin' or kind not in ('relation.new', 'message.new'):
+        return Response(status_code=204)
+    if not (isinstance(event_id, str) and 0 < len(event_id) <= 128 and isinstance(account_id, str)
+            and ACCOUNT_ID.fullmatch(account_id) and isinstance(payload, dict)):
+        raise HTTPException(422)
+    chat_id = None
+    if kind == 'message.new':
+        if payload.get('is_sender') is not False or payload.get('is_event'):
+            return Response(status_code=204)
+        provider_id, chat_id = payload.get('sender_id'), payload.get('chat_id')
+        if not isinstance(chat_id, str) or not 0 < len(chat_id) <= 512:
+            raise HTTPException(422)
+        timestamp = payload.get('timestamp')
+    else:
+        relation_user = payload.get('user')
+        provider_id = (relation_user.get('id') if isinstance(relation_user, dict) else None) or payload.get('id')
+        timestamp = event.get('created_at')
+    if not isinstance(provider_id, str) or not 0 < len(provider_id) <= 160 or not isinstance(timestamp, str):
+        raise HTTPException(422)
+    try:
+        occurred_at = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+    except ValueError:
+        raise HTTPException(422) from None
+    if not occurred_at.tzinfo:
+        raise HTTPException(422)
+    async with get_pool().acquire() as conn, conn.transaction():
+        tracked = await conn.fetchval('''SELECT unipile_account_id FROM public.linkedin_prospecting_accounts
+            WHERE unipile_account_id=$1 FOR UPDATE''', account_id)
+        if tracked:
+            inserted = await conn.fetchval('''INSERT INTO public.linkedin_outreach_events
+                (id,account_id,kind,provider_id,chat_id,occurred_at) VALUES ($1,$2,$3,$4,$5,$6)
+                ON CONFLICT DO NOTHING RETURNING id''', event_id, account_id, kind, provider_id, chat_id, occurred_at)
+            if inserted:
+                await prospecting_queue.apply_events(conn, account_id, provider_id)
+    return Response(status_code=204)
+
+
 @router.post('/prospecting/disconnect')
 async def disconnect(request: Request, csrf: str = Form(), user=Depends(require_admin)):
     check_form(request, user, csrf)
@@ -462,6 +769,7 @@ async def disconnect(request: Request, csrf: str = Form(), user=Depends(require_
 @router.post('/prospecting/send')
 async def send(request: Request, csrf: str = Form(), submission_id: UUID = Form(),
                profile_urls: str = Form(max_length=6144), message: str = Form(max_length=3000),
+               confirmation: str = Form(default='', max_length=80), spread: bool = Form(default=False),
                user=Depends(require_admin)):
     check_form(request, user, csrf)
     try:
@@ -473,15 +781,28 @@ async def send(request: Request, csrf: str = Form(), submission_id: UUID = Form(
         return notice('profile_invalid')
     if len(slugs) > MAX_RECIPIENTS:
         return notice('too_many_profiles')
-    message = message.strip()
+    message = normalize_outreach_text(message)
     if not message:
         return notice('message_required')
-    return await send_batch(user, submission_id, slugs, message)
+    async with get_pool().acquire() as conn:
+        account = await connected_account(conn, user)
+    if not account:
+        return notice('not_connected')
+    review = await outreach_confirmation(
+        request, user, csrf, account, None, confirmation=confirmation, kind='message',
+        payload={'submission_id': str(submission_id), 'profile_urls': '\n'.join(
+            'https://www.linkedin.com/in/' + quote(slug, safe='') for slug in slugs), 'message': message},
+        recipients=[{'name': slug, 'text': message} for slug in slugs], spread=spread,
+    )
+    if review is not None:
+        return review
+    return await send_batch(user, submission_id, slugs, message, account=account, spread=spread)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/send')
 async def send_campaign(request: Request, campaign_id: UUID, csrf: str = Form(), submission_id: UUID = Form(),
                         slugs: list[str] = Form(default=[]), single: str = Form(default=''),
+                        confirmation: str = Form(default='', max_length=80), spread: bool = Form(default=False),
                         user=Depends(require_admin)):
     check_form(request, user, csrf)
     slugs = [single] if single else list(dict.fromkeys(slugs))
@@ -495,14 +816,36 @@ async def send_campaign(request: Request, campaign_id: UUID, csrf: str = Form(),
         text = form.get(f'message:{slug}')
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 3000:
             return notice('personalized_messages_required', campaign_id)
-        messages[slug] = text.strip()
+        messages[slug] = normalize_outreach_text(text)
     async with get_pool().acquire() as conn:
         await owned_campaign(conn, user, campaign_id)
-        eligible = await conn.fetch('''SELECT profile_slug FROM public.linkedin_prospecting_contacts
-            WHERE campaign_id=$1 AND added_at IS NOT NULL AND profile_slug=ANY($2::text[])''', campaign_id, slugs)
-    if len(eligible) != len(slugs):
-        return notice('pick_contacts', campaign_id)
-    return await send_batch(user, submission_id, slugs, messages, campaign_id)
+        eligible = await conn.fetch('''SELECT c.profile_slug, c.display_name, m.status AS blocked_status
+            FROM public.linkedin_prospecting_contacts c LEFT JOIN public.linkedin_prospecting_messages m
+              ON m.campaign_id=c.campaign_id AND m.profile_slug=c.profile_slug
+              AND m.status IN ('pending','sent','unknown')
+            WHERE c.campaign_id=$1 AND c.added_at IS NOT NULL AND c.ignored_at IS NULL
+              AND c.profile_slug=ANY($2::text[])''', campaign_id, slugs)
+        if len(eligible) != len(slugs):
+            return notice('pick_contacts', campaign_id)
+        account = await connected_account(conn, user)
+    if not account:
+        return notice('not_connected', campaign_id)
+    contacts = {row['profile_slug']: row for row in eligible}
+    blocked = [{'name': contacts[slug].get('display_name') or slug,
+                'status': 'prospecting.status.' + contacts[slug]['blocked_status']}
+               for slug in slugs if contacts[slug].get('blocked_status')]
+    slugs = [slug for slug in slugs if not contacts[slug].get('blocked_status')]
+    messages = {slug: messages[slug] for slug in slugs}
+    review = await outreach_confirmation(
+        request, user, csrf, account, campaign_id, confirmation=confirmation, kind='message',
+        payload={'submission_id': str(submission_id), 'slugs': slugs,
+                 **{f'message:{slug}': messages[slug] for slug in slugs}},
+        recipients=[{'name': contacts[slug].get('display_name') or slug, 'text': messages[slug]} for slug in slugs],
+        blocked=blocked, spread=spread,
+    )
+    if review is not None:
+        return review
+    return await send_batch(user, submission_id, slugs, messages, campaign_id, account=account, spread=spread)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/import-contacts')
@@ -510,7 +853,7 @@ async def import_contacts(request: Request, campaign_id: UUID, csrf: str = Form(
                           profiles: str = Form(max_length=5000), user=Depends(require_admin)):
     check_form(request, user, csrf)
     try:
-        slugs = list(dict.fromkeys(unipile.profile_slug(value) for value in profiles.split()))
+        slugs = list(dict.fromkeys(unipile.profile_slug(value).casefold() for value in profiles.split()))
     except ValueError:
         return notice('import_invalid', campaign_id)
     if not slugs or len(slugs) > MAX_RECIPIENTS:
@@ -549,6 +892,7 @@ async def import_contacts(request: Request, campaign_id: UUID, csrf: str = Form(
 async def campaign_invitations(request: Request, campaign_id: UUID, csrf: str = Form(),
                                slugs: list[str] = Form(default=[]), single: str = Form(default=''),
                                note: str = Form(default='', max_length=300), refresh: bool = False,
+                               confirmation: str = Form(default='', max_length=80), spread: bool = Form(default=False),
                                user=Depends(require_admin)):
     check_form(request, user, csrf)
     selected = [single] if single else list(dict.fromkeys(slugs))
@@ -558,30 +902,55 @@ async def campaign_invitations(request: Request, campaign_id: UUID, csrf: str = 
         return notice('too_many_profiles', campaign_id)
     async with get_pool().acquire() as conn:
         await owned_campaign(conn, user, campaign_id)
-        eligible = await conn.fetch('''SELECT profile_slug FROM public.linkedin_prospecting_contacts
-            WHERE campaign_id=$1 AND added_at IS NOT NULL AND profile_slug=ANY($2::text[])''', campaign_id, selected)
         account = await connected_account(conn, user)
+        if not account:
+            return notice('not_connected', campaign_id)
+        eligible = await conn.fetch('''SELECT c.profile_slug, c.display_name, i.status AS invitation_status
+            FROM public.linkedin_prospecting_contacts c LEFT JOIN public.linkedin_prospecting_invitations i
+                ON i.provider_id=c.provider_id AND i.account_id=$3
+            WHERE c.campaign_id=$1 AND c.added_at IS NOT NULL AND c.ignored_at IS NULL
+              AND c.profile_slug=ANY($2::text[])''', campaign_id, selected, account['unipile_account_id'])
     if len(eligible) != len(selected):
         return notice('pick_contacts', campaign_id)
-    if not account:
-        return notice('not_connected', campaign_id)
+    note = normalize_outreach_text(note)
+    if not refresh:
+        contacts = {row['profile_slug']: row for row in eligible}
+        blocked = [{'name': contacts[slug].get('display_name') or slug,
+                    'status': 'prospecting.invitation.' + contacts[slug]['invitation_status']}
+                   for slug in selected if contacts[slug].get('invitation_status') in ('connected', 'invited', 'sending', 'unknown')]
+        selected = [slug for slug in selected
+                    if contacts[slug].get('invitation_status') not in ('connected', 'invited', 'sending', 'unknown')]
+        review = await outreach_confirmation(
+            request, user, csrf, account, campaign_id, confirmation=confirmation, kind='invitation',
+            payload={'slugs': selected, 'note': note},
+            recipients=[{'name': contacts[slug].get('display_name') or slug, 'text': note} for slug in selected],
+            blocked=blocked, spread=spread,
+        )
+        if review is not None:
+            return review
+        queued = await prospecting_queue.enqueue(user, account['unipile_account_id'], campaign_id, 'invitation',
+                                                 confirmation, dict.fromkeys(selected, note), spread=spread)
+        return outreach_redirect(campaign_id, queued)
     failures = 0
     for slug in selected:
-        if not await process_invitation(account['unipile_account_id'], campaign_id, slug, note.strip(), refresh):
+        if not await process_invitation(account['unipile_account_id'], campaign_id, slug, note, refresh):
             failures += 1
     return notice('invitations_incomplete' if failures else 'invitations_processed', campaign_id)
 
 
-async def process_invitation(account_id, campaign_id, slug, note, refresh):
+async def process_invitation(account_id, campaign_id, slug, note, refresh, *, receipt=None):
+    receipt = receipt if receipt is not None else {}
     if unipile.is_opaque_linkedin_id(slug):
         return False
     try:
         profile = await unipile.get_profile(account_id, slug)
-    except unipile.UnipileError:
+    except unipile.UnipileError as exc:
+        receipt.update(reason='profile_lookup', upstream_status=exc.status)
         return False
     provider_id = unipile.linkedin_provider_id(profile)
     if not provider_id:
         return False
+    receipt['provider_id'] = provider_id
     connected = unipile.linkedin_connected(profile)
     async with get_pool().acquire() as conn, conn.transaction():
         await conn.execute('''UPDATE public.linkedin_prospecting_contacts SET provider_id=$3
@@ -590,6 +959,7 @@ async def process_invitation(account_id, campaign_id, slug, note, refresh):
             await conn.execute('''INSERT INTO public.linkedin_prospecting_invitations (account_id,provider_id,status)
                 VALUES ($1,$2,'connected') ON CONFLICT (account_id,provider_id)
                 DO UPDATE SET status='connected', updated_at=now()''', account_id, provider_id)
+            receipt['invitation_status'] = 'connected'
             return True
         if refresh:
             return True
@@ -598,48 +968,125 @@ async def process_invitation(account_id, campaign_id, slug, note, refresh):
             DO UPDATE SET status='sending', updated_at=now()
             WHERE linkedin_prospecting_invitations.status='failed' RETURNING true''', account_id, provider_id)
     if not reserved:
+        receipt['invitation_status'] = 'existing'
         return True
     try:
         await unipile.send_invitation(account_id, provider_id, note)
         status = 'invited'
     except unipile.UnipileError as exc:
         status = 'failed' if exc.status in (400, 401, 403, 404, 422, 429) else 'unknown'
+        receipt['upstream_status'] = exc.status
+    receipt['invitation_status'] = status
     async with get_pool().acquire() as conn:
         await conn.execute('''UPDATE public.linkedin_prospecting_invitations SET status=$3, updated_at=now()
             WHERE account_id=$1 AND provider_id=$2 AND status='sending' ''', account_id, provider_id, status)
     return status == 'invited'
 
 
-async def send_batch(user, submission_id, slugs, message, campaign_id=None):
+def outreach_redirect(campaign_id=None, queued=0):
+    query = {'result': 'outreach_quota_changed' if queued is None else ('outreach_queued' if queued else 'already_submitted')}
+    if campaign_id:
+        query['campaign_id'] = str(campaign_id)
+    return RedirectResponse(f'{PAGE}/outreach?{urlencode(query)}', status_code=303)
+
+
+async def send_batch(user, submission_id, slugs, message, campaign_id=None, *, account, spread):
+    messages = {slug: message[slug] if isinstance(message, dict) else message for slug in slugs}
+    queued = await prospecting_queue.enqueue(user, account['unipile_account_id'], campaign_id, 'message',
+                                             str(submission_id), messages, spread=spread)
+    return outreach_redirect(campaign_id, queued)
+
+
+@router.get('/prospecting/outreach', response_class=HTMLResponse)
+async def outreach_page(request: Request, campaign_id: UUID | None = None, result: str = '',
+                        page: int = Query(default=1, ge=1, le=1000000), user=Depends(require_admin)):
+    async with get_pool().acquire() as conn:
+        campaign = await owned_campaign(conn, user, campaign_id) if campaign_id else None
+        jobs = await conn.fetch('''SELECT j.id, j.campaign_id, j.kind, j.profile_slug, j.status, j.reason, j.upstream_status,
+            j.created_at, j.updated_at, j.accepted_at, j.replied_at, c.display_name, a.display_name AS sender
+            FROM public.linkedin_outreach_jobs j
+            LEFT JOIN public.linkedin_prospecting_contacts c ON c.campaign_id=j.campaign_id AND c.profile_slug=j.profile_slug
+            LEFT JOIN public.linkedin_prospecting_accounts a ON a.unipile_account_id=j.account_id
+              AND a.user_id=j.user_id AND a.workspace_id=j.workspace_id
+            WHERE j.user_id=$1::uuid AND j.workspace_id=$2::uuid AND ($3::uuid IS NULL OR j.campaign_id=$3)
+            ORDER BY (j.status IN ('queued','paused','sending')) DESC, j.created_at DESC,j.id DESC
+            LIMIT 101 OFFSET $4''', user.id, user.active_workspace_id, campaign_id, (page - 1) * 100)
+    return templates.TemplateResponse(request, 'prospecting_outreach.html', {
+        'auth_user': user, 'active_nav': 'prospecting', 'campaign': campaign, 'jobs': jobs[:100],
+        'page': page, 'has_next': len(jobs) > 100,
+        'result': result, 'csrf': form_token(request, user),
+    }, headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/prospecting/outreach/control')
+async def control_outreach(request: Request, csrf: str = Form(), operation: str = Form(),
+                           campaign_id: UUID | None = Form(default=None), job_id: UUID | None = Form(default=None),
+                           user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    transitions = {'pause': (['queued'], 'paused'), 'resume': (['paused'], 'queued'),
+                   'cancel': (['queued', 'paused'], 'cancelled'), 'retry': (['failed'], 'queued')}
+    if operation not in transitions or (operation == 'retry' and not job_id):
+        raise HTTPException(422)
+    previous, status = transitions[operation]
+    async with get_pool().acquire() as conn:
+        if campaign_id:
+            await owned_campaign(conn, user, campaign_id)
+        try:
+            changed = await conn.execute('''UPDATE public.linkedin_outreach_jobs
+                SET status=$6, updated_at=now(), reason=NULL, upstream_status=NULL
+                WHERE user_id=$1::uuid AND workspace_id=$2::uuid AND ($3::uuid IS NULL OR campaign_id=$3)
+                  AND ($4::uuid IS NULL OR id=$4) AND status=ANY($5::text[])''',
+                user.id, user.active_workspace_id, campaign_id, job_id, previous, status)
+        except UniqueViolationError:
+            changed = 'UPDATE 0'
+    query = {'result': 'outreach_updated' if changed != 'UPDATE 0' else 'outreach_unchanged'}
+    if campaign_id:
+        query['campaign_id'] = str(campaign_id)
+    return RedirectResponse(f'{PAGE}/outreach?{urlencode(query)}', status_code=303)
+
+
+@router.get('/prospecting/settings', response_class=HTMLResponse)
+async def outreach_settings(request: Request, result: str = '', user=Depends(require_admin)):
     async with get_pool().acquire() as conn:
         account = await connected_account(conn, user)
-        if not account:
-            return notice('not_connected', campaign_id)
-    processed = False
-    for slug in slugs:
-        recipient_submission = uuid5(submission_id, f'{user.id}:{user.active_workspace_id}:{campaign_id}:{slug}')
-        text = message[slug] if isinstance(message, dict) else message
-        async with get_pool().acquire() as conn, conn.transaction():
-            inserted = await conn.fetchval('''INSERT INTO public.linkedin_prospecting_messages
-            (submission_id, user_id, workspace_id, profile_slug, status, campaign_id)
-            VALUES ($1,$2::uuid,$3::uuid,$4,'pending',$5)
-            ON CONFLICT DO NOTHING RETURNING submission_id''',
-                recipient_submission, user.id, user.active_workspace_id, slug, campaign_id)
-            if inserted and campaign_id:
-                await conn.execute('''UPDATE public.linkedin_prospecting_contacts SET draft_message=$3
-                    WHERE campaign_id=$1 AND profile_slug=$2''', campaign_id, slug, text)
-        if not inserted:
-            continue
-        processed = True
-        status, reason, upstream_status = await send_to_profile(account['unipile_account_id'], slug, text)
-        async with get_pool().acquire() as conn:
-            await conn.execute('''UPDATE public.linkedin_prospecting_messages
-                SET failure_reason=$2, upstream_status=$3, status=$4 WHERE submission_id=$1''',
-                recipient_submission, reason, upstream_status, status)
-    return notice('batch_processed' if processed else 'already_submitted', campaign_id)
+        settings = await prospecting_queue.settings_for(conn, account['unipile_account_id']) if account else None
+    return templates.TemplateResponse(request, 'prospecting_settings.html', {
+        'auth_user': user, 'active_nav': 'prospecting', 'account': account, 'settings': settings,
+        'result': result, 'csrf': form_token(request, user),
+    }, headers={'Cache-Control': 'no-store'})
 
 
-async def send_to_profile(account_id, slug, message):
+@router.post('/prospecting/settings')
+async def save_outreach_settings(request: Request, csrf: str = Form(),
+                                 invitation_limit: int = Form(ge=0, le=100), message_limit: int = Form(ge=0, le=100),
+                                 weekdays: list[int] = Form(default=[]), window_start: datetime_time = Form(),
+                                 window_end: datetime_time = Form(), timezone_name: str = Form(max_length=100),
+                                 tone: str = Form(pattern='^(friendly|formal|direct|casual)$'),
+                                 signature: str = Form(default='', max_length=400), user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    days = sorted(set(weekdays))
+    zone = timezone_name.strip()
+    async with get_pool().acquire() as conn, conn.transaction():
+        account_id = await conn.fetchval('''SELECT unipile_account_id FROM public.linkedin_prospecting_accounts
+            WHERE user_id=$1::uuid AND workspace_id=$2::uuid FOR UPDATE''', user.id, user.active_workspace_id)
+        if not account_id:
+            return notice('not_connected')
+        if (not days or any(day not in range(1, 8) for day in days) or window_start.tzinfo or window_end.tzinfo
+                or window_end <= window_start or not await conn.fetchval(
+                    'SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name=$1)', zone)):
+            return RedirectResponse(f'{PAGE}/settings?result=outreach_invalid', status_code=303)
+        await conn.execute('''INSERT INTO public.linkedin_outreach_settings
+            (account_id,invitation_limit,message_limit,weekdays,window_start,window_end,timezone,tone,signature)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            ON CONFLICT (account_id) DO UPDATE SET invitation_limit=excluded.invitation_limit,
+                message_limit=excluded.message_limit, weekdays=excluded.weekdays, window_start=excluded.window_start,
+                window_end=excluded.window_end, timezone=excluded.timezone, tone=excluded.tone, signature=excluded.signature''',
+            account_id, invitation_limit, message_limit, days, window_start, window_end, zone, tone,
+            signature.strip())
+    return RedirectResponse(f'{PAGE}/settings?result=outreach_saved', status_code=303)
+
+
+async def send_to_profile(account_id, slug, message, *, receipt=None, allow_provider=None):
     if unipile.is_opaque_linkedin_id(slug):
         return 'failed', 'invalid_profile', None
     try:
@@ -649,9 +1096,24 @@ async def send_to_profile(account_id, slug, message):
     provider_id = unipile.linkedin_provider_id(profile)
     if not provider_id:
         return 'failed', 'invalid_profile', None
+    if receipt is not None:
+        receipt['provider_id'] = provider_id
+    if allow_provider and not await allow_provider(provider_id):
+        return 'skipped', 'message_exists', None
     try:
         sent = await unipile.send_message(account_id, provider_id, message)
     except unipile.UnipileError as exc:
         status = 'failed' if exc.status in (400, 401, 403, 404, 409, 422, 429) else 'unknown'
-        return status, 'send_request', exc.status
+        reason = {
+            'api/invalid_parameters': 'unipile_invalid_parameters',
+            'errors/invalid_parameters': 'unipile_invalid_parameters',
+            'errors/missing_parameters': 'unipile_invalid_parameters',
+            'provider/invalid_parameters': 'linkedin_invalid_parameters',
+            'provider/invalid_authorization': 'linkedin_reconnect',
+            'provider/insufficient_permissions': 'linkedin_permissions',
+            'api/insufficient_permissions': 'unipile_permissions',
+        }.get(exc.error_type, 'send_request')
+        return status, reason, exc.status
+    if receipt is not None and isinstance(sent.get('chat_id'), str):
+        receipt['chat_id'] = sent['chat_id']
     return ('sent', None, None) if sent.get('message_id') else ('unknown', 'missing_confirmation', None)

@@ -98,6 +98,7 @@ class Settings(BaseSettings):
     google_redirect_uri: str = ""
     unipile_dsn: str = ""
     unipile_api_key: str = ""
+    unipile_webhook_secret: str = ""
     youtube_chunk_bytes: int = 8 * 1024 * 1024
     media_video_upload_max_bytes: int = 2 * 1024 * 1024 * 1024
 

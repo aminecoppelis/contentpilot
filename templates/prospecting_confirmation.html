@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}{{ t('prospecting.confirm.' ~ kind) }}{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=7">{% endblock %}
+{% block content %}
+<div class="prospectingPage">
+  <section class="card prospectingCard">
+    <h1>{{ t('prospecting.confirm.' ~ kind) }}</h1>
+    <p>{{ t('prospecting.confirm_count', count=recipients|length) }}{% if account.display_name %} · {{ account.display_name }}{% endif %}</p>
+    <p>{{ t('prospecting.outreach.remaining', count=quota.remaining, limit=quota.limit, zone=quota.timezone) }}</p>
+    {% if not quota.limit %}<p>{{ t('prospecting.outreach.zero_limit') }} <a href="/app/prospecting/settings">{{ t('prospecting.outreach.settings') }}</a></p>{% endif %}
+    <ol class="prospectingPreview">
+      {% for recipient in recipients[:3] %}
+        <li><strong>{{ recipient.name }}</strong><p>{{ recipient.text or t('prospecting.confirm_no_note') }}</p></li>
+      {% endfor %}
+    </ol>
+    {% if recipients|length > 3 %}
+    <details>
+      <summary>{{ t('prospecting.confirm_more') }}</summary>
+      <ol class="prospectingPreview" start="4">
+        {% for recipient in recipients[3:] %}
+          <li><strong>{{ recipient.name }}</strong><p>{{ recipient.text or t('prospecting.confirm_no_note') }}</p></li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+    {% if blocked %}
+    <h2>{{ t('prospecting.confirm_blocked') }}</h2>
+    <ul>{% for recipient in blocked %}<li>{{ recipient.name }} · {{ t(recipient.status) }}</li>{% endfor %}</ul>
+    {% endif %}
+    <form method="post" action="{{ action }}" class="prospectingActions">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="confirmation" value="{{ confirmation }}">
+      {% for name, value in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+      {% if recipients and quota.limit %}
+        <p>{{ t('prospecting.outreach.schedule_note') }}</p>
+        {% if needs_spread %}<label><input type="checkbox" name="spread" value="true" required> {{ t('prospecting.outreach.spread') }}</label>{% endif %}
+      {% endif %}
+      <a class="btn" href="{{ campaign_url }}">{{ t('prospecting.confirm_back') }}</a>
+      {% if recipients and quota.limit %}<button type="submit" class="btn btn-primary">{{ t('prospecting.confirm_submit') }}</button>{% endif %}
+    </form>
+  </section>
+</div>
+{% endblock %}

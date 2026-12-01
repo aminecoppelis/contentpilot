@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block title %}{{ t('prospecting.outreach.settings') }}{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=7">{% endblock %}
+{% block content %}
+<div class="prospectingPage">
+  <section class="card prospectingCard">
+    <h1>{{ t('prospecting.outreach.settings') }}</h1>
+    <p><a href="/app/prospecting">{{ t('prospecting.back') }}</a></p>
+    {% if result in ['outreach_saved','outreach_invalid'] %}<p role="status">{{ t('prospecting.result.' ~ result) }}</p>{% endif %}
+    {% if settings %}
+    <p>{{ account.display_name }}</p>
+    <form class="prospectingForm" method="post" action="/app/prospecting/settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% for kind in ['invitation','message'] %}
+      {% set field = kind ~ '_limit' %}
+      <label for="{{ field }}">{{ t('prospecting.outreach.limit.' ~ kind) }}</label>
+      <input id="{{ field }}" name="{{ field }}" type="number" min="0" max="100" required value="{{ settings[field] }}">
+      {% endfor %}
+      <small>{{ t('prospecting.outreach.zero_limit') }}</small>
+      <fieldset>
+        <legend>{{ t('prospecting.outreach.days') }}</legend>
+        <div class="prospectingActions">
+          {% for day in range(1,8) %}<label><input type="checkbox" name="weekdays" value="{{ day }}" {% if day in settings.weekdays %}checked{% endif %}> {{ t('prospecting.outreach.day.' ~ day) }}</label>{% endfor %}
+        </div>
+      </fieldset>
+      <label for="window-start">{{ t('prospecting.outreach.start') }}</label>
+      <input id="window-start" type="time" name="window_start" required value="{{ settings.window_start.strftime('%H:%M') }}">
+      <label for="window-end">{{ t('prospecting.outreach.end') }}</label>
+      <input id="window-end" type="time" name="window_end" required value="{{ settings.window_end.strftime('%H:%M') }}">
+      <label for="outreach-timezone">{{ t('prospecting.outreach.timezone') }}</label>
+      <input id="outreach-timezone" type="text" name="timezone_name" list="outreach-timezones" maxlength="100" required value="{{ settings.timezone }}">
+      <datalist id="outreach-timezones"><option value="Europe/Paris"><option value="UTC"><option value="Europe/London"><option value="America/Montreal"><option value="America/New_York"></datalist>
+      <label for="outreach-tone">{{ t('prospecting.tone') }}</label>
+      <select id="outreach-tone" name="tone">
+        {% for tone in ['friendly','formal','direct','casual'] %}<option value="{{ tone }}" {% if tone == settings.tone %}selected{% endif %}>{{ t('prospecting.tone.' ~ tone) }}</option>{% endfor %}
+      </select>
+      <label for="outreach-signature">{{ t('prospecting.outreach.signature') }}</label>
+      <textarea id="outreach-signature" name="signature" rows="3" maxlength="400">{{ settings.signature }}</textarea>
+      <button class="btn btn-primary" type="submit">{{ t('common.save') }}</button>
+    </form>
+    {% else %}<p>{{ t('prospecting.result.not_connected') }}</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

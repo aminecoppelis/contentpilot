@@ -20,3 +20,25 @@
 .prospectingAvatar img { position: absolute; inset: 0; object-fit: cover; border-radius: inherit; }
 .prospectingHistory { list-style: none; padding: 0; margin-block-end: 0; }
 .prospectingHistory li { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; padding-block: .65rem; border-block-start: 1px solid var(--line); }
+.prospectingPreview li { padding-block: .65rem; border-block-end: 1px solid var(--line); }
+.prospectingPreview p { margin-block: .35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prospectingPreview ~ form { margin-block-start: 1rem; }
+.prospectingFilters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .65rem; }
+.prospectingFilters label { min-width: 0; display: grid; gap: .25rem; align-content: end; }
+.prospectingFilters :is(input, select) { width: 100%; min-width: 0; }
+.prospectingForm [hidden] { display: none; }
+[data-prospect-selection], [data-prospect-paging] { align-items: center; }
+.prospectScore { display: inline-block; margin-block-end: .25rem; padding: .2rem .55rem; border-radius: 1rem; }
+.prospectScore--high { color: #14532d; background: #dcfce7; }
+.prospectScore--medium { color: #713f12; background: #fef3c7; }
+.prospectScore--low { color: #7f1d1d; background: #fee2e2; }
+
+@media (max-width: 680px) {
+  .prospectingTable :is(tbody, tr, td) { display: block; }
+  .prospectingTable [hidden] { display: none; }
+  .prospectingTable thead { position: absolute; clip-path: inset(50%); }
+  .prospectingTable tr { border-block-end: 1px solid var(--line); padding-block: .5rem; }
+  .prospectingTable td { border: 0; padding: .35rem; }
+  .prospectingHook { width: auto; min-width: 0; }
+  .prospectingRowActions button { display: inline-block; white-space: normal; }
+}

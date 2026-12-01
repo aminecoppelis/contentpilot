@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+{% block title %}{{ contact.display_name }} · {{ t('prospecting.nav') }}{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=6">{% endblock %}
+{% block content %}
+{% set endpoint = '/app/prospecting/campaigns/' ~ campaign.id %}
+<div class="prospectingPage prospectingPage--profile">
+  <p><a href="{{ endpoint }}">{{ campaign.name }}</a></p>
+  <section class="card prospectingCard">
+    <div class="prospectingProfile">
+      <span class="prospectingAvatar" aria-hidden="true">
+        <span>{{ contact.display_name[:1]|upper }}</span>
+        {% if photo %}<img src="{{ photo }}" alt="" width="40" height="40" referrerpolicy="no-referrer" data-prospecting-avatar data-photo-fallback="{{ endpoint }}/photos/{{ contact.profile_slug|urlencode }}">{% endif %}
+      </span>
+      <div>
+        <h1>{{ contact.display_name }}</h1>
+        <p>{{ contact.headline }}{% if contact.company %} · {{ contact.company }}{% endif %}</p>
+        <p>{{ contact.location }}</p>
+        <p>{{ t('prospecting.invitation.' ~ ('connected' if connected else contact.invitation_status or 'new')) }}</p>
+        {% if not opaque %}<a href="https://www.linkedin.com/in/{{ contact.profile_slug|urlencode }}" target="_blank" rel="noopener noreferrer">{{ t('prospecting.linkedin_profile') }}</a>{% endif %}
+      </div>
+    </div>
+    {% if not profile_loaded %}<p role="status">{{ t('prospecting.profile_unavailable') }}</p>{% endif %}
+    {% if profile.bio %}<p>{{ profile.bio }}</p>{% endif %}
+    {% for section in ['experience', 'education', 'skills'] %}
+      {% if profile[section] %}
+      <h2>{{ t('prospecting.profile.' ~ section) }}</h2>
+      <ul>{% for item in profile[section] %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% endif %}
+    {% endfor %}
+    {% if posts %}
+      <h2>{{ t('prospecting.profile.posts') }}</h2>
+      <ul>{% for post in posts %}<li>{{ post }}</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  <section class="card prospectingCard">
+    <h2>{{ t('prospecting.analysis') }}</h2>
+    {% if contact.reason %}
+      <p><strong>{{ contact.relevance }}/100</strong> · {{ contact.reason }}</p>
+      {% if scores %}
+      <dl>
+        {% for key in ['role', 'industry', 'company_size', 'location', 'seniority', 'interest'] %}
+        <dt>{{ t('prospecting.criterion.' ~ key) }}</dt>
+        <dd>{% if key in scores %}<strong>{{ scores[key].score }}/100</strong> · {{ scores[key].evidence }}{% else %}{{ t('prospecting.criterion_unknown') }}{% endif %}</dd>
+        {% endfor %}
+      </dl>
+      {% else %}<p>{{ t('prospecting.breakdown_unavailable') }}</p>{% endif %}
+    {% else %}<p>{{ t('prospecting.unranked') }}</p>{% endif %}
+  </section>
+  <section class="card prospectingCard">
+    <h2>{{ t('prospecting.personalized_message') }}</h2>
+    {% if result in ['message_saved', 'message_unavailable', 'message_drafts_ready', 'draft_failed', 'brief_required', 'not_connected', 'pick_contacts', 'personalized_messages_required'] %}
+      <p role="status">{{ t('prospecting.result.' ~ result) }}</p>
+    {% endif %}
+    <form class="prospectingForm" method="post" action="{{ endpoint }}/save-message?detail=true" data-prospect-editor>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="single" value="{{ contact.profile_slug }}">
+      <input type="hidden" name="submission_id" value="{{ submission_id }}">
+      <label for="prospect-message">{{ t('prospecting.personalized_message') }}</label>
+      <textarea id="prospect-message" name="message:{{ contact.profile_slug }}" rows="6" maxlength="3000"
+                data-prospect-message aria-describedby="prospect-message-count" {% if locked or contact.ignored_at %}readonly{% endif %}>{{ contact.draft_message }}</textarea>
+      <output id="prospect-message-count" for="prospect-message" data-prospect-count>{{ contact.draft_message|length }} / 3000</output>
+      {% if not locked and not contact.ignored_at %}
+      <div class="prospectingActions">
+        <button class="btn" type="submit">{{ t('prospecting.save_message') }}</button>
+        <button class="btn" type="button" data-prospect-copy data-copied="{{ t('prospecting.copied') }}" data-failed="{{ t('prospecting.copy_failed') }}" hidden>{{ t('prospecting.copy_message') }}</button>
+      </div>
+      <label for="prospect-tone">{{ t('prospecting.tone') }}</label>
+      <select id="prospect-tone" name="tone">
+        {% for tone in ['friendly', 'formal', 'direct', 'casual'] %}<option value="{{ tone }}">{{ t('prospecting.tone.' ~ tone) }}</option>{% endfor %}
+      </select>
+      <button class="btn" type="submit" formaction="{{ endpoint }}/draft-messages?detail=true">{{ t('prospecting.regenerate') }}</button>
+      {% endif %}
+      {% if can_outreach and not connected and contact.invitation_status not in ['invited', 'sending', 'unknown'] %}
+      <label for="prospect-invitation">{{ t('prospecting.invitation.note') }}</label>
+      <textarea id="prospect-invitation" name="note" rows="2" maxlength="300" data-prospect-message aria-describedby="prospect-invitation-count"></textarea>
+      <output id="prospect-invitation-count" for="prospect-invitation" data-prospect-count>0 / 300</output>
+      <button class="btn" type="submit" formaction="{{ endpoint }}/invitations">{{ t('prospecting.prepare.invitation') }}</button>
+      {% endif %}
+      {% if can_outreach and connected and not locked %}
+      <button class="btn btn-primary" type="submit" formaction="{{ endpoint }}/send">{{ t('prospecting.prepare.message') }}</button>
+      {% endif %}
+      {% if not contact.added_at and not contact.ignored_at %}
+      <button class="btn" type="submit" formaction="{{ endpoint }}/contacts">{{ t('prospecting.add_one') }}</button>
+      {% endif %}
+      <button class="btn" type="submit" formaction="{{ endpoint }}/ignore{{ '?restore=true' if contact.ignored_at else '' }}">{{ t('prospecting.restore' if contact.ignored_at else 'prospecting.ignore') }}</button>
+    </form>
+  </section>
+  <section class="card prospectingCard">
+    <h2>{{ t('prospecting.profile_history') }}</h2>
+    {% if history or contact.invitation_updated_at %}
+    <ul class="prospectingHistory">
+      {% if contact.invitation_updated_at %}
+        <li>{{ t('prospecting.invitation.' ~ contact.invitation_status) }} · <time datetime="{{ contact.invitation_updated_at.isoformat() }}">{{ contact.invitation_updated_at.strftime('%Y-%m-%d %H:%M UTC') }}</time></li>
+      {% endif %}
+      {% for item in history %}
+        <li>
+          {{ t('prospecting.status.' ~ item.status) }}
+          {% if item.failure_reason %} · {{ t('prospecting.delivery_reason.' ~ item.failure_reason) }}{% endif %}
+          <time datetime="{{ item.created_at.isoformat() }}">{{ item.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</time>
+        </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p>{{ t('prospecting.profile_history_empty') }}</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

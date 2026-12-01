@@ -1,4 +1,8 @@
 import asyncio
+import hmac
+import json
+import re
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -14,6 +18,134 @@ from app.models.auth import AuthUser
 from app.routers import prospecting
 from app.services import unipile
 from app.worker import prospecting_cron
+from app.worker import prospecting_outreach
+
+
+def confirmation_token(response):
+    assert response.status_code == 200
+    return re.search(r'name="confirmation" value="([^"]+)"', response.text)[1]
+
+
+def test_outreach_webhook_checks_signature_and_deduplicates_replies():
+    conn = AsyncMock()
+    conn.fetchval.side_effect = ['acc_example', 'evt_1', 'acc_example', None]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    conn.transaction = acquire
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    event = {'id': 'evt_1', 'type': 'message.new', 'account_provider': 'linkedin', 'account_id': 'acc_example',
+             'payload': {'is_sender': False, 'sender_id': 'ACoExample', 'chat_id': 'chat1',
+                         'timestamp': '2026-12-01T10:00:00Z'}}
+    raw = json.dumps(event).encode()
+    timestamp = str(int(time.time()))
+    digest = hmac.digest(b'example-secret', timestamp.encode() + b'.' + raw, 'sha256').hex()
+    headers = {'unipile-signature': f't={timestamp},v0={digest}'}
+    synchronize = AsyncMock()
+    with TestClient(app) as client, patch.object(prospecting, 'get_settings', return_value=SimpleNamespace(
+            unipile_webhook_secret='example-secret')), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(prospecting.prospecting_queue, 'apply_events', synchronize):
+        path = '/app/prospecting/events'
+        assert client.post(path, content=raw + b' ', headers=headers).status_code == 401
+        assert client.post(path, content=raw, headers=headers).status_code == 204
+        assert client.post(path, content=raw, headers=headers).status_code == 204
+    synchronize.assert_awaited_once_with(conn, 'acc_example', 'ACoExample')
+
+
+def test_prospect_page_shows_detailed_profile_and_only_a_connection_can_send_a_message():
+    campaign_id = uuid4()
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    campaign = {'id': campaign_id, 'name': 'Mairies'}
+    account = {'unipile_account_id': 'acc_example'}
+    contact = {'profile_slug': 'marie-test', 'display_name': 'Marie Test', 'headline': 'Maire',
+               'added_at': datetime.now(timezone.utc), 'ignored_at': None, 'draft_message': 'Bonjour',
+               'relevance': 80, 'reason': 'Poste adapté', 'invitation_status': None,
+               'criterion_scores': '{"role":{"score":80,"evidence":"Poste actuel"}}'}
+    conn.fetchrow.side_effect = [campaign, account, contact, campaign, account, contact]
+    conn.fetch.return_value = []
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    profile = {'id': 'ACoExample', 'bio': 'Biographie', 'emails': ['private@example.com'],
+               'specifics': {'experience': [{'job_title': {'text': 'Maire adjointe'}, 'company': {'name': 'Mairie'}}]}}
+    get_profile = AsyncMock(side_effect=[profile, {**profile, 'is_mutual_contact': True}])
+    recent = AsyncMock(return_value={'data': [{'text': 'Publication du jour'}]})
+    path = f'/app/prospecting/campaigns/{campaign_id}/prospects/marie-test?lang=fr'
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(unipile, 'api_origin', return_value='https://api.unipile.com'), \
+         patch.object(unipile, 'get_profile', get_profile), patch.object(unipile, 'recent_profile_posts', recent):
+        unknown = client.get(path)
+        connected = client.get(path)
+
+    assert unknown.status_code == connected.status_code == 200
+    for text in ('Marie Test', 'Biographie', 'Maire adjointe', 'Publication du jour', 'Poste actuel'):
+        assert text in unknown.text
+    assert 'private@example.com' not in unknown.text
+    assert f'formaction="/app/prospecting/campaigns/{campaign_id}/send"' not in unknown.text
+    assert f'formaction="/app/prospecting/campaigns/{campaign_id}/send"' in connected.text
+    get_profile.assert_awaited_with('acc_example', 'marie-test', detailed=True)
+
+
+def test_prospect_selection_can_be_ignored_restored_and_exported():
+    campaign_id = uuid4()
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    conn.fetchrow.return_value = {'id': campaign_id}
+    conn.execute.return_value = 'UPDATE 1'
+    conn.fetch.return_value = [{'profile_slug': 'a', 'display_name': '=1+2', 'headline': 'Poste',
+                               'company': 'Entreprise', 'location': 'Paris', 'industry': 'Tech',
+                               'relevance': 80, 'reason': 'Justification'}]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    base = f'/app/prospecting/campaigns/{campaign_id}'
+    form = {'csrf': 'test-csrf', 'slugs': ['a', 'a', 'b']}
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)):
+        ignored = client.post(base + '/ignore', data=form, follow_redirects=False)
+        restored = client.post(base + '/ignore?restore=true', data={**form, 'single': 'a'}, follow_redirects=False)
+        report = client.post(base + '/export?lang=fr', data=form)
+    assert ignored.headers['location'].endswith('result=contacts_ignored')
+    assert restored.headers['location'].endswith('result=contacts_restored')
+    assert [call.args[1:] for call in conn.execute.await_args_list] == [
+        (campaign_id, ['a', 'b'], False), (campaign_id, ['a'], True),
+    ]
+    assert conn.fetch.await_args.args[1:] == (campaign_id, ['a', 'b'])
+    assert report.headers['content-disposition'] == 'attachment; filename="prospects.csv"'
+    assert "'=1+2,Poste,Entreprise,Paris,Tech,80" in report.text
+
+
+def test_linkedin_send_distinguishes_unipile_and_provider_rejections():
+    upstream = AsyncMock(side_effect=[
+        unipile.UnipileError.from_response(httpx.Response(400, json={'type': code, 'detail': 'private payload'}))
+        for code in ('api/invalid_parameters', 'provider/invalid_parameters')
+    ])
+    with patch.object(unipile, 'get_profile', AsyncMock(return_value={'id': 'ACoExample'})), \
+         patch.object(unipile, 'request', upstream), patch.object(unipile, 'uses_v2', return_value=True):
+        first = asyncio.run(prospecting.send_to_profile('acc_example', 'example', 'Bonjour'))
+        second = asyncio.run(prospecting.send_to_profile('acc_example', 'example', 'Bonjour'))
+    assert first == ('failed', 'unipile_invalid_parameters', 400)
+    assert second == ('failed', 'linkedin_invalid_parameters', 400)
+    upstream.assert_awaited_with('POST', 'acc_example/inboxes/CLASSIC/chats/send',
+                                 json={'users_ids': 'ACoExample', 'text': 'Bonjour'})
 
 
 def test_provider_id_is_not_used_as_a_public_profile_link():
@@ -34,7 +166,7 @@ def test_invitation_batch_uses_linkedin_ids_and_skips_existing_or_connected_prof
     user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
                     session_id='test-session', request_token='test-token', is_super_admin=True)
     conn = AsyncMock()
-    conn.fetchrow.side_effect = [{'id': campaign_id}, {'unipile_account_id': 'acc_example'}]
+    conn.fetchrow.side_effect = [{'id': campaign_id}, {'unipile_account_id': 'acc_example'}] * 2
     conn.fetch.return_value = [{'profile_slug': slug} for slug in ('new', 'existing', 'connected')]
     conn.fetchval.side_effect = [True, None]
 
@@ -51,16 +183,35 @@ def test_invitation_batch_uses_linkedin_ids_and_skips_existing_or_connected_prof
         {'id': 'ACoConnected', 'specifics': {'is_mutual_contact': True}},
     ])
     upstream = AsyncMock(return_value={})
+    enqueue = AsyncMock(return_value=3)
+    quota = AsyncMock(return_value={'limit': 10, 'remaining': 10, 'timezone': 'Europe/Paris'})
     with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
          patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
          patch.object(unipile, 'get_profile', lookup), patch.object(unipile, 'request', upstream), \
+         patch.object(prospecting.prospecting_queue, 'quota_for', quota), \
+         patch.object(prospecting.prospecting_queue, 'enqueue', enqueue), \
          patch.object(unipile, 'uses_v2', return_value=True):
-        response = client.post(f'/app/prospecting/campaigns/{campaign_id}/invitations', data={
+        client.cookies.set(prospecting.get_settings().session_cookie_name, 'test-session-cookie')
+        path = f'/app/prospecting/campaigns/{campaign_id}/invitations'
+        data = {
             'csrf': 'test-csrf', 'slugs': ['new', 'existing', 'connected'], 'note': 'Bonjour',
-        }, follow_redirects=False)
+        }
+        preview = client.post(path, data=data, follow_redirects=False)
+        upstream.assert_not_awaited()
+        response = client.post(path, data={**data, 'confirmation': confirmation_token(preview)}, follow_redirects=False)
+        upstream.assert_not_awaited()
+        outcomes = [
+            asyncio.run(prospecting_outreach.deliver_outreach({
+                'account_id': 'acc_example', 'profile_slug': slug, 'body': 'Bonjour',
+                'kind': 'invitation', 'campaign_id': campaign_id,
+            }, {}))
+            for slug in data['slugs']
+        ]
 
     assert response.status_code == 303
-    assert response.headers['location'].endswith('result=invitations_processed')
+    assert 'result=outreach_queued' in response.headers['location']
+    assert [outcome[0] for outcome in outcomes] == ['sent', 'skipped', 'skipped']
+    assert enqueue.await_args.args[1:4] == ('acc_example', campaign_id, 'invitation')
     upstream.assert_awaited_once_with('POST', 'acc_example/users/me/relation-requests',
                                       json={'user_id': 'ACoNew', 'message': 'Bonjour'})
     assert any(call.args[1:] == ('acc_example', 'ACoNew', 'invited') for call in conn.execute.await_args_list)
@@ -112,12 +263,61 @@ def test_search_keeps_linkedin_results_when_both_ai_steps_fail():
          ])):
         asyncio.run(prospecting_cron.search_campaign(job))
     assert [call.kwargs['cursor'] for call in search.await_args_list] == [None, 'next']
-    assert [call.args[1] for call in state.await_args_list] == [15, 25, 40, 50, 65, 100]
+    assert [call.kwargs['stage'] for call in state.await_args_list if 'stage' in call.kwargs] == [
+        'discovery', 'preparation', 'scoring', 'drafting',
+        'discovery', 'preparation', 'scoring', 'drafting',
+    ]
     first_row = state.await_args_list[1].kwargs['profiles'][0]
     assert first_row[1] == 'contact-ia'
     assert first_row[-1] == first['public_picture_url']
     assert state.await_args_list[-2].kwargs['profiles'][0][-2:] == ('Bonjour, échangeons sur votre équipe IA.', '')
     assert state.await_args.kwargs == {'status': 'done', 'result': 'matches_partial_hooks'}
+
+
+def test_search_criteria_limit_scoring_and_drafting_to_eligible_profiles():
+    job = {'id': uuid4(), 'unipile_account_id': 'acc_example', 'search_keywords': 'mairie',
+           'target': 'Mairies', 'goal': 'Échange', 'offer': 'Conseil', 'search_locale': 'fr',
+           'search_max_profiles': 3, 'search_min_score': 60, 'search_criteria': 'France',
+           'search_exclusions': 'Exclu SARL'}
+    search = AsyncMock(return_value={'data': [
+        {'public_identifier': 'excluded', 'company': {'name': 'Exclu SARL'}},
+        {'public_identifier': 'below-threshold'},
+        {'public_identifier': 'qualified'},
+        {'public_identifier': 'over-cap'},
+    ], 'next_cursor': 'next'})
+    rank = AsyncMock(return_value=[{'index': 0, 'score': 59, 'reason': 'Écart'},
+                                   {'index': 1, 'score': 60, 'reason': 'Correspond'}])
+    draft = AsyncMock(return_value=[{'index': 1, 'text': 'Bonjour'}])
+    state = AsyncMock(return_value=True)
+    with patch.object(prospecting_cron, 'set_search_state', state), \
+         patch.object(unipile, 'search_contacts', search), \
+         patch.object(prospecting.ai, 'rank_prospecting_contacts', rank), \
+         patch.object(prospecting.ai, 'draft_prospecting_messages', draft):
+        asyncio.run(prospecting_cron.search_campaign(job))
+
+    search.assert_awaited_once()
+    assert rank.await_args.args[0] == 'Mairies\nFrance'
+    assert len(rank.await_args.args[1]) == 2
+    assert [profile['index'] for profile in draft.await_args.args[1]] == [1]
+    saved = state.await_args_list[-2].kwargs
+    assert saved['qualified'] == {'qualified'}
+    assert [row[1] for row in saved['profiles']] == ['excluded', 'below-threshold', 'qualified']
+    assert saved['profiles'][-1][-2] == 'Bonjour'
+
+
+def test_stopped_search_does_not_save_or_analyze_an_inflight_response():
+    job = {'id': uuid4(), 'unipile_account_id': 'acc_example', 'search_keywords': 'mairie'}
+    search = AsyncMock(return_value={'data': [{'public_identifier': 'contact'}]})
+    state = AsyncMock(side_effect=[True, False])
+    analysis = AsyncMock()
+    with patch.object(prospecting_cron, 'set_search_state', state), \
+         patch.object(unipile, 'search_contacts', search), \
+         patch.object(prospecting_cron, 'analyse_contacts', analysis):
+        asyncio.run(prospecting_cron.search_campaign(job))
+
+    assert state.await_count == 2
+    assert state.await_args.kwargs['stage'] == 'preparation'
+    analysis.assert_not_awaited()
 
 
 def test_empty_automatic_search_retries_individual_job_titles():
@@ -210,11 +410,14 @@ def test_send_is_scoped_to_the_active_account_and_deduplicates_the_same_submissi
     app = FastAPI()
     app.include_router(prospecting.router, prefix='/app')
     app.dependency_overrides[prospecting.require_admin] = lambda: user
-    api = AsyncMock(side_effect=[{'provider_id': 'ACoFirst'}, {'message_id': 'test-message'},
-                                 {'provider_id': 'ACoSecond'}, unipile.UnipileError(504)])
+    api = AsyncMock()
+    enqueue = AsyncMock(side_effect=[2, 0])
+    quota = AsyncMock(return_value={'limit': 10, 'remaining': 1, 'timezone': 'Europe/Paris'})
     with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
          patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
          patch.object(unipile, 'api_origin', return_value='https://api1.unipile.com:13111'), \
+         patch.object(prospecting.prospecting_queue, 'quota_for', quota), \
+         patch.object(prospecting.prospecting_queue, 'enqueue', enqueue), \
          patch.object(unipile, 'request', api):
         data = {'csrf': 'test-csrf', 'submission_id': str(uuid4()),
                 'profile_urls': ('https://www.linkedin.com/in/jean-test/\n'
@@ -235,18 +438,27 @@ def test_send_is_scoped_to_the_active_account_and_deduplicates_the_same_submissi
         assert f'/app/prospecting/campaigns/{campaign_id}' in dashboard.text
         assert 'data-stat="found">12' in dashboard.text
         assert 'data-stat="progress">50%' in dashboard.text
-        response = client.post('/app/prospecting/send', data=data, follow_redirects=False)
-        replay = client.post('/app/prospecting/send', data=data, follow_redirects=False)
-    assert response.headers['location'] == '/app/prospecting?result=batch_processed'
-    assert replay.headers['location'] == '/app/prospecting?result=already_submitted'
-    assert api.await_count == 4
+        client.cookies.set(prospecting.get_settings().session_cookie_name, 'test-session-cookie')
+        preview = client.post('/app/prospecting/send', data=data, follow_redirects=False)
+        confirmed = {**data, 'confirmation': confirmation_token(preview)}
+        assert 'Bonjour' in preview.text
+        edited = client.post('/app/prospecting/send', data={**confirmed, 'message': 'Different'}, follow_redirects=False)
+        assert edited.headers['location'].endswith('result=confirmation_expired')
+        missing_spread = client.post('/app/prospecting/send', data=confirmed, follow_redirects=False)
+        assert missing_spread.status_code == 200
+        enqueue.assert_not_awaited()
+        api.assert_not_awaited()
+        confirmed['spread'] = 'true'
+        response = client.post('/app/prospecting/send', data=confirmed, follow_redirects=False)
+        replay = client.post('/app/prospecting/send', data=confirmed, follow_redirects=False)
+    assert response.headers['location'] == '/app/prospecting/outreach?result=outreach_queued'
+    assert replay.headers['location'] == '/app/prospecting/outreach?result=already_submitted'
+    api.assert_not_awaited()
     assert conn.fetchrow.await_args.args[1:] == (user.id, user.active_workspace_id)
-    assert api.await_args_list[0].kwargs['params'] == {'account_id': 'account_id'}
-    assert [api.await_args_list[i].kwargs['files']['attendees_ids'] for i in (1, 3)] == [
-        (None, 'ACoFirst'), (None, 'ACoSecond'),
-    ]
-    assert [call.args[-1] for call in conn.execute.await_args_list] == ['sent', 'unknown']
-    assert conn.execute.await_args.args[2:] == ('send_request', 504, 'unknown')
+    assert enqueue.await_args.args[1:] == (
+        'account_id', None, 'message', data['submission_id'], {'jean-test': 'Bonjour', 'marie-test': 'Bonjour'},
+    )
+    assert enqueue.await_args.kwargs == {'spread': True}
 
 
 def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_sent():
@@ -259,7 +471,7 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
                 'search_progress': 100, 'search_result': 'matches_ready', 'found': 2}
     conn = AsyncMock()
     conn.fetchrow.side_effect = [campaign, account, account, campaign, campaign, campaign, campaign,
-                                 campaign, account, account, campaign]
+                                 account, campaign, account, campaign, account, account, campaign]
     conn.fetchval.return_value = campaign_id
     conn.execute.return_value = 'UPDATE 1'
     prospect = {'profile_slug': 'jean-test', 'display_name': 'Jean Test', 'headline': 'Marketing',
@@ -268,7 +480,7 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
     conn.fetch.side_effect = [[campaign], [{**prospect, 'added_at': None},
                                          {**prospect, 'profile_slug': 'marie-test', 'display_name': 'Marie Test',
                                           'added_at': datetime.now(timezone.utc)}], [], [], [{'profile_slug': 'marie-test'}],
-                              [{**prospect, 'profile_slug': 'marie-test'}], [], []]
+                              [{'profile_slug': 'marie-test'}], [{**prospect, 'profile_slug': 'marie-test'}], [], []]
 
     @asynccontextmanager
     async def acquire():
@@ -298,9 +510,19 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
          patch.object(prospecting.ai, 'draft_prospecting_campaign', campaign_draft), \
          patch.object(prospecting.ai, 'draft_prospecting_messages', message_drafts), \
          patch.object(unipile, 'get_profile', AsyncMock(return_value={'first_name': 'Marie', 'description': 'B2B strategy'})), \
+         patch.object(prospecting.prospecting_queue, 'quota_for', AsyncMock(return_value={
+             'limit': 10, 'remaining': 10, 'timezone': 'Europe/Paris'})), \
          patch.object(prospecting, 'send_batch', send):
         created = client.post('/app/prospecting/campaigns', data={**form, 'name': 'Campaign', 'target': campaign['target']}, follow_redirects=False)
         assert 'result=campaign_created' in created.headers['location']
+        assert conn.fetchval.await_args.args[-3] == 'idle'
+        launched = client.post('/app/prospecting/campaigns', data={
+            **form, **{key: campaign[key] for key in ('name', 'target', 'goal', 'offer')},
+            'intent': 'launch', 'keywords': 'marketing',
+        }, follow_redirects=False)
+        assert launched.headers['location'] == f'{base}?result=search_queued'
+        assert conn.fetchval.await_args.args[-3] == 'queued'
+        assert conn.fetchval.await_args.args[-1] == 'marketing'
         searched = client.post(base + '/search', data=form, follow_redirects=False)
         assert 'result=search_queued' in searched.headers['location']
         page = client.get(f'{base}?lang=en')
@@ -314,18 +536,20 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         message = {**form, 'submission_id': str(uuid4()), 'message:jean-test': 'Hello Jean', 'message:marie-test': 'Hello Marie'}
         rejected = client.post(base + '/send', data={**message, 'slugs': 'jean-test'}, follow_redirects=False)
         assert 'result=pick_contacts' in rejected.headers['location']
-        accepted = client.post(base + '/send', data={**message, 'slugs': 'marie-test'}, follow_redirects=False)
+        client.cookies.set(prospecting.get_settings().session_cookie_name, 'test-session-cookie')
+        selection = {**message, 'slugs': 'marie-test'}
+        preview = client.post(base + '/send', data=selection, follow_redirects=False)
+        send.assert_not_awaited()
+        accepted = client.post(base + '/send', data={**selection, 'confirmation': confirmation_token(preview)}, follow_redirects=False)
         assert 'result=batch_processed' in accepted.headers['location']
         drafted = client.post(base + '/draft-messages', data={**form, 'slugs': 'marie-test'}, follow_redirects=False)
         assert 'result=message_drafts_ready' in drafted.headers['location']
-        brief = client.post('/app/prospecting/campaigns/draft', data={
-            **form, 'target': campaign['target'],
-        })
+        brief = client.post('/app/prospecting/campaigns/draft', data={**form, 'offer_prompt': 'Consulting for SaaS teams'})
         assert brief.status_code == 200
         assert 'Workflow assessment' in brief.text
         campaign_draft.assert_awaited_once()
         assert campaign_draft.await_args.args[0] == {
-            'name': '', 'target': campaign['target'], 'goal': '', 'offer': '',
+            'name': '', 'target': '', 'goal': '', 'offer': '', 'offer_prompt': 'Consulting for SaaS teams',
         }
         saved = client.post(base + '/save-message', data={**form, 'single': 'jean-test', 'message:jean-test': 'Edited opening'},
                             follow_redirects=False)

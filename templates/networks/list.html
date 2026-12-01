@@ -45,7 +45,6 @@
 </section>
 
 {% if notice %}<div class="notice {{ notice_type }}">{{ notice }}</div>{% endif %}
-<section class="networkConnectionGuide" aria-label="{{ t('js.connections.title') }}"><h2>{{ t('js.connections.title') }}</h2><p>{{ t('js.connections.hint') }}</p><p>{{ t('js.connections.access_hint') }}</p></section>
 
 <div class="tableWrap">
   {% include "partials/grid_loading.html" %}<table data-syncfusion="true" data-grid-view="networks">

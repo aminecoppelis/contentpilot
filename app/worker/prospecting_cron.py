@@ -1,5 +1,6 @@
 """Durable background discovery and AI hooks for LinkedIn campaigns."""
 import asyncio
+import json
 import logging
 import re
 from uuid import uuid4
@@ -7,10 +8,11 @@ from uuid import uuid4
 import httpx
 
 from app.database import get_pool
-from app.services import ai, unipile
+from app.services import ai, prospecting_queue, unipile
 
 logger = logging.getLogger(__name__)
 MAX_PAGES = 3
+SCORE_CRITERIA = ('role', 'industry', 'company_size', 'location', 'seniority', 'interest')
 AI_ERRORS = (ai.AIGenerationError, httpx.HTTPError, asyncio.TimeoutError)
 
 
@@ -40,66 +42,110 @@ def real_profiles(data):
                   'first_name': str(item.get('first_name') or '')[:120],
                   'headline': str(item.get('headline') or item.get('description') or '')[:400],
                   'location': location[:200] if isinstance(location, str) else '', 'photo_url': unipile.linkedin_photo(item)}
+        if isinstance(linkedin, dict):
+            for key in ('company', 'industry'):
+                value = item.get(key) or linkedin.get(key)
+                if isinstance(value, dict):
+                    value = value.get('name')
+                if isinstance(value, str):
+                    fields[key] = value[:200]
         profiles.setdefault(slug, fields)
         if len(profiles) == 10:
             break
     return list(profiles.items())
 
 
-async def set_search_state(job, progress, *, status='running', result='', profiles=()):
+async def set_search_state(job, progress, *, status='running', result='', profiles=(), qualified=(),
+                           stage=None, reviewed=False):
     async with get_pool().acquire() as conn, conn.transaction():
         updated = await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
-            SET search_progress=$3, search_status=$4, search_result=$5,
+            SET search_progress=GREATEST(search_progress, $3), search_status=$4, search_result=$5,
+                search_stage=COALESCE($6,search_stage),
                 search_lease=CASE WHEN $4='running' THEN search_lease ELSE NULL END
-            WHERE id=$1 AND search_lease=$2''', job['id'], job['search_lease'], progress, status, result)
+            WHERE id=$1 AND search_lease=$2''', job['id'], job['search_lease'], progress, status, result, stage)
         if updated == 'UPDATE 0':
             return False
         if profiles:
             await conn.executemany('''INSERT INTO public.linkedin_prospecting_contacts AS contact
-                (campaign_id, profile_slug, display_name, headline, location, reason, relevance, draft_message, photo_url)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (campaign_id,profile_slug) DO UPDATE SET
+                (campaign_id, profile_slug, display_name, headline, location, reason, relevance, company, industry,
+                 criterion_scores, draft_message, photo_url, qualification_run_id, is_qualified, review_completed, discovered_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15,now())
+                ON CONFLICT (campaign_id,profile_slug) DO UPDATE SET
                 display_name=EXCLUDED.display_name, headline=EXCLUDED.headline, location=EXCLUDED.location,
+                company=COALESCE(NULLIF(EXCLUDED.company,''),contact.company),
+                industry=COALESCE(NULLIF(EXCLUDED.industry,''),contact.industry),
+                discovered_at=COALESCE(contact.discovered_at,EXCLUDED.discovered_at),
+                qualification_run_id=EXCLUDED.qualification_run_id, is_qualified=EXCLUDED.is_qualified,
+                review_completed=EXCLUDED.review_completed,
                 photo_url=COALESCE(NULLIF(EXCLUDED.photo_url, ''), contact.photo_url),
                 reason=CASE WHEN EXCLUDED.reason='' THEN contact.reason ELSE EXCLUDED.reason END,
                 relevance=CASE WHEN EXCLUDED.reason='' THEN contact.relevance ELSE EXCLUDED.relevance END,
-                draft_message=CASE WHEN contact.draft_message='' THEN EXCLUDED.draft_message ELSE contact.draft_message END''', profiles)
+                criterion_scores=CASE WHEN EXCLUDED.reason='' THEN contact.criterion_scores ELSE EXCLUDED.criterion_scores END,
+                draft_message=CASE WHEN contact.draft_message='' THEN EXCLUDED.draft_message ELSE contact.draft_message END''',
+                [(*row, job['search_lease'], row[1] in qualified, reviewed) for row in profiles])
         return True
 
 
 def contact_rows(job, profiles, ranks=None, hooks=None):
     ranks, hooks = ranks or {}, hooks or {}
     return [(job['id'], slug, fields['name'] or slug, fields['headline'], fields['location'],
-             *ranks.get(i, ('', 0)), hooks.get(i, ''), fields['photo_url']) for i, (slug, fields) in enumerate(profiles)]
+             *ranks.get(i, ('', 0, '{}'))[:2], fields.get('company', ''), fields.get('industry', ''),
+             ranks.get(i, ('', 0, '{}'))[2],
+             hooks.get(i, ''), fields['photo_url']) for i, (slug, fields) in enumerate(profiles)]
 
 
-async def analyse_contacts(job, profiles):
-    summaries = [{'index': i, 'headline': fields['headline'], 'location': fields['location']}
+async def analyse_contacts(job, profiles, *, progress):
+    summaries = [{'index': i, 'headline': fields['headline'], 'location': fields['location'],
+                  **{key: fields[key] for key in ('company', 'industry') if key in fields}}
                  for i, (_, fields) in enumerate(profiles)]
     brief = {key: job[key] for key in ('target', 'goal', 'offer')}
-    message_profiles = [{**summary, 'first_name': fields['first_name']}
-                        for summary, (_, fields) in zip(summaries, profiles)]
-    ranking, drafts = await asyncio.gather(
-        asyncio.wait_for(ai.rank_prospecting_contacts(job['target'], summaries, job['search_locale']), timeout=20),
-        asyncio.wait_for(ai.draft_prospecting_messages(brief, message_profiles, job['search_locale']), timeout=35),
-        return_exceptions=True,
-    )
+    brief['tone'] = job.get('outreach_tone') or prospecting_queue.DEFAULTS['tone']
+    min_score = job.get('search_min_score')
     ranks, hooks = {}, {}
-    for result in (ranking, drafts):
-        if isinstance(result, BaseException) and not isinstance(result, AI_ERRORS):
-            raise result
+    try:
+        ranking = await asyncio.wait_for(ai.rank_prospecting_contacts(
+            '\n'.join(filter(None, (job['target'], job.get('search_criteria')))),
+            summaries, job['search_locale']), timeout=20)
+    except AI_ERRORS:
+        if min_score is not None:
+            raise
+        ranking = []
     for match in ranking if isinstance(ranking, list) else []:
         if not isinstance(match, dict):
             continue
         i, score, reason = match.get('index'), match.get('score'), match.get('reason')
         if (type(i) is int and 0 <= i < len(profiles) and type(score) is int and 0 <= score <= 100
                 and isinstance(reason, str) and reason.strip()):
-            ranks.setdefault(i, (reason.strip()[:500], score))
+            criteria = match.get('criteria')
+            breakdown = {}
+            for key, entry in (criteria.items() if isinstance(criteria, dict) else ()):
+                if key not in SCORE_CRITERIA or not isinstance(entry, dict):
+                    continue
+                part_score, evidence = entry.get('score'), entry.get('evidence')
+                if type(part_score) is int and 0 <= part_score <= 100 and isinstance(evidence, str) and evidence.strip():
+                    breakdown[key] = {'score': part_score, 'evidence': evidence.strip()[:200]}
+            ranks.setdefault(i, (reason.strip()[:500], score, json.dumps(breakdown, ensure_ascii=False)))
+    message_profiles = [
+        {**summary, 'first_name': fields['first_name']}
+        for i, (summary, (_, fields)) in enumerate(zip(summaries, profiles))
+        if min_score is None or (i in ranks and ranks[i][1] >= min_score)
+    ]
+    if not message_profiles:
+        return ranks, hooks
+    if not await set_search_state(job, progress, stage='drafting'):
+        return ranks, hooks
+    try:
+        drafts = await asyncio.wait_for(ai.draft_prospecting_messages(
+            brief, message_profiles, job['search_locale']), timeout=35)
+    except AI_ERRORS:
+        return ranks, hooks
+    allowed_indices = {profile['index'] for profile in message_profiles}
     for message in drafts if isinstance(drafts, list) else []:
         if not isinstance(message, dict):
             continue
         i, text = message.get('index'), message.get('text')
-        if type(i) is int and 0 <= i < len(profiles) and isinstance(text, str) and 0 < len(text.strip()) <= 3000:
-            hooks.setdefault(i, text.strip())
+        if type(i) is int and i in allowed_indices and isinstance(text, str) and 0 < len(text.strip()) <= 3000:
+            hooks.setdefault(i, prospecting_queue.signed_draft(text.strip(), job.get('outreach_signature') or ''))
     return ranks, hooks
 
 
@@ -118,11 +164,18 @@ async def search_campaign(job):
             r'\s+(?:OR|OU|et|and)\s+|[,;\n]+', keywords, flags=re.IGNORECASE
         )]
         alternatives = list(dict.fromkeys(role for role in roles if role and role != keywords))[:2]
-    if not await set_search_state(job, 15):
+    if not await set_search_state(job, 15, stage='discovery'):
         return
     cursor, seen, incomplete = None, set(), False
-    unusable = False
+    unusable = ranking_failed = False
+    kept = set()
+    max_profiles = job.get('search_max_profiles', 30)
+    min_score = job.get('search_min_score')
+    terms = [term.strip() for term in re.split(r'[,;\n]+', job.get('search_exclusions', '')) if term.strip()]
+    exclusion = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, terms)) + r')(?!\w)', re.IGNORECASE) if terms else None
     for page in range(MAX_PAGES):
+        if page and not await set_search_state(job, 15 + page * 25, stage='discovery'):
+            return
         try:
             data = await asyncio.wait_for(unipile.search_contacts(job['unipile_account_id'], keywords, cursor=cursor), timeout=22)
         except (unipile.UnipileError, asyncio.TimeoutError) as exc:
@@ -136,15 +189,41 @@ async def search_campaign(job):
             return
         matches = real_profiles(data)
         unusable |= not matches and bool(data.get('items') or data.get('data'))
-        profiles = [(slug, fields) for slug, fields in matches if slug not in seen]
+        profiles = [(slug, fields) for slug, fields in matches if slug not in seen][:max_profiles - len(seen)]
         if profiles:
             seen.update(slug for slug, _ in profiles)
-            if not await set_search_state(job, 25 + page * 25, profiles=contact_rows(job, profiles)):
+            if not await set_search_state(job, 22 + page * 25, stage='preparation', profiles=contact_rows(job, profiles)):
                 return
-            ranks, hooks = await analyse_contacts(job, profiles)
-            incomplete |= len(hooks) < len(profiles)
-            if not await set_search_state(job, 40 + page * 25, profiles=contact_rows(job, profiles, ranks, hooks)):
+            eligible = [
+                i for i, (_, fields) in enumerate(profiles)
+                if not exclusion or not exclusion.search(' '.join(
+                    fields.get(key, '') for key in ('name', 'headline', 'company', 'industry', 'location')
+                ))
+            ]
+            reviewed = True
+            try:
+                ranks, hooks = {}, {}
+                if eligible:
+                    if not await set_search_state(job, 25 + page * 25, stage='scoring'):
+                        return
+                    ranks, hooks = await analyse_contacts(job, [profiles[i] for i in eligible], progress=30 + page * 25)
+            except AI_ERRORS:
+                ranking_failed = True
+                reviewed = False
+                ranks, hooks = {}, {}
+            qualified = {
+                profiles[i][0] for j, i in enumerate(eligible)
+                if min_score is None or (j in ranks and ranks[j][1] >= min_score)
+            }
+            kept.update(qualified)
+            retained_hooks = {eligible[j]: text for j, text in hooks.items() if profiles[eligible[j]][0] in qualified}
+            incomplete |= len(retained_hooks) < len(qualified)
+            if not await set_search_state(job, 40 + page * 25, qualified=qualified, reviewed=reviewed, profiles=contact_rows(
+                job, profiles, {eligible[j]: rank for j, rank in ranks.items()}, retained_hooks
+            )):
                 return
+        if len(seen) >= max_profiles:
+            break
         next_cursor = data.get('next_cursor') or data.get('cursor')
         if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
             if not seen and alternatives:
@@ -152,9 +231,12 @@ async def search_campaign(job):
                 continue
             break
         cursor = next_cursor
-    result = ('matches_partial_hooks' if incomplete else 'matches_ready') if seen else 'no_matches'
+    result = ('matches_partial_hooks' if incomplete else 'matches_ready') if kept else ('no_qualified' if seen else 'no_matches')
     if not seen and unusable:
         await set_search_state(job, 0, status='failed', result='search_unusable')
+        return
+    if ranking_failed:
+        await set_search_state(job, 100 if kept else 0, status='done' if kept else 'failed', result='ranking_incomplete')
         return
     await set_search_state(job, 100, status='done', result=result)
 
@@ -168,11 +250,13 @@ async def run_prospecting_cycle():
             ORDER BY c.created_at LIMIT 1 FOR UPDATE SKIP LOCKED
         ), claimed AS (
             UPDATE public.linkedin_prospecting_campaigns c SET search_status='running', search_progress=5,
-                search_lease=$1, search_started_at=now() FROM next_campaign n WHERE c.id=n.id RETURNING c.*
-        ) SELECT c.*, a.unipile_account_id FROM claimed c
+                search_lease=$1, search_run_id=$1, search_stage='discovery', search_started_at=now()
+                FROM next_campaign n WHERE c.id=n.id RETURNING c.*
+        ) SELECT c.*, a.unipile_account_id, s.tone AS outreach_tone, s.signature AS outreach_signature FROM claimed c
           LEFT JOIN public.app_users u ON u.id=c.user_id AND lower(u.role)='admin'
               AND u.is_active AND u.deleted_at IS NULL
-          LEFT JOIN public.linkedin_prospecting_accounts a ON a.user_id=u.id AND a.workspace_id=c.workspace_id''', uuid4())
+          LEFT JOIN public.linkedin_prospecting_accounts a ON a.user_id=u.id AND a.workspace_id=c.workspace_id
+          LEFT JOIN public.linkedin_outreach_settings s ON s.account_id=a.unipile_account_id''', uuid4())
     if job:
         try:
             await search_campaign(job)
