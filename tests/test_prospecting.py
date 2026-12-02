@@ -538,7 +538,9 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert contacts_page.status_code == 200
         assert 'name="message:marie-test"' in contacts_page.text
         assert 'name="message:jean-test"' not in contacts_page.text
-        assert '<option value="date" selected>' in contacts_page.text
+        assert 'data-grid-view="prospecting_contacts"' in contacts_page.text
+        assert 'data-grid-hidden data-grid-sort="Descending">Date added' in contacts_page.text
+        assert 'class="prospectingTable"' not in contacts_page.text
         message = {**form, 'submission_id': str(uuid4()), 'message:jean-test': 'Hello Jean', 'message:marie-test': 'Hello Marie'}
         rejected = client.post(base + '/send', data={**message, 'slugs': 'jean-test'}, follow_redirects=False)
         assert 'result=pick_contacts' in rejected.headers['location']

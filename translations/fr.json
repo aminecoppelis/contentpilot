@@ -1,4 +1,6 @@
 {
+  "prospecting.date_added": "Date d’ajout",
+  "prospecting.date_found": "Date de découverte",
   "prospecting.campaign_sections": "Sections de la campagne",
   "prospecting.section_empty.suggestions": "Les suggestions de profils apparaîtront ici après la recherche.",
   "prospecting.section_empty.contacts": "Aucun contact ajouté. Sélectionnez des profils dans les suggestions pour les retrouver ici.",

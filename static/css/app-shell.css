@@ -1,4 +1,5 @@
 /* Shell components use the existing brand, font and spacing tokens. */
+.sidebar-prospecting{display:grid;gap:2px;min-width:0}
 .pgSkipLink{position:fixed;inset-inline-start:16px;top:-100px;z-index:1000;background:var(--surface);color:var(--ink);padding:12px 18px;border:2px solid var(--brand);border-radius:var(--radius-sm)}.pgSkipLink:focus{top:12px}
 .has-sidebar .pgAppBar{gap:12px}.has-sidebar .pgCreatePost{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 14px;white-space:nowrap;background:var(--brand)!important;color:#fff!important;border-radius:var(--radius-sm);font-size:13px}.pgCreatePost>span:first-child{font-size:20px;line-height:1}
 .has-sidebar .pgAppBar .nav-user-actions{gap:10px}.has-sidebar .pgMobileNavToggle{min-height:40px;min-width:40px}

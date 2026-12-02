@@ -80,21 +80,36 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="section" value="{{ section }}">
     {% if added %}<input type="hidden" name="submission_id" value="{{ submission_id }}">{% endif %}
-    {% include 'partials/prospecting_table_filters.html' %}
-    <div class="prospectingTableWrap">
-      <table class="prospectingTable">
-        <thead><tr><th scope="col">{{ t('prospecting.select') }}</th><th scope="col">{{ t('prospecting.contact_profile') }}</th><th scope="col">{{ t('prospecting.fit') }}</th>{% if added %}<th scope="col">{{ t('prospecting.delivery') }}</th>{% endif %}<th scope="col">{{ t('prospecting.personalized_message') }}</th><th scope="col">{{ t('common.actions') }}</th></tr></thead>
-        <tbody>
+    <div class="prospectingActions prospectingSelection" data-prospect-selection hidden>
+      <span role="status" data-prospect-selected data-label="{{ t('prospecting.selected_count', count='{count}') }}"></span>
+      <button class="btn" type="button" data-prospect-pick="page">{{ t('prospecting.select_page') }}</button>
+      <button class="btn" type="button" data-prospect-pick="filtered">{{ t('prospecting.select_filtered') }}</button>
+      <button class="btn" type="button" data-prospect-pick="clear">{{ t('prospecting.clear_selection') }}</button>
+    </div>
+    <div class="tableWrap">
+      {% include 'partials/grid_loading.html' %}
+      <div data-syncfusion-source data-grid-view="prospecting_{{ section }}" data-grid-preferences="off">
+        <div data-grid-header hidden>
+          <div data-grid-control data-grid-width="68">{{ t('prospecting.select') }}</div>
+          <div data-grid-width="205">{{ t('prospecting.contact_profile') }}</div>
+          <div data-grid-type="number" data-grid-width="115" {% if not added %}data-grid-sort="Descending"{% endif %}>{{ t('prospecting.score') }}</div>
+          <div data-grid-width="130">{{ t('common.status') }}</div>
+          <div data-grid-width="150" data-grid-hidden>{{ t('prospecting.invitation.label') }}</div>
+          <div data-grid-width="145" data-grid-hidden>{{ t('prospecting.location') }}</div>
+          <div data-grid-width="150" data-grid-hidden>{{ t('prospecting.industry') }}</div>
+          <div data-grid-width="135" data-grid-hidden {% if added %}data-grid-sort="Descending"{% endif %}>{{ t('prospecting.date_added' if added else 'prospecting.date_found') }}</div>
+          <div data-grid-no-filter data-grid-no-sort data-grid-no-search data-grid-width="260">{{ t('prospecting.personalized_message') }}</div>
+          <div data-grid-action data-grid-width="180">{{ t('common.actions') }}</div>
+        </div>
+        <div data-grid-rows>
           {% for contact in rows %}
           {% set message_status = t('prospecting.message_ready') if not contact.status and contact.draft_message else t('prospecting.status.' ~ (contact.status or 'new')) %}
+          {% set status_label = t('prospecting.ignored') if ignored else (message_status if added or contact.draft_message else t('prospecting.suggestions')) %}
+          {% set relation_label = t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) %}
           {% set sort_date = (contact.added_at or contact.discovered_at) if added else (contact.discovered_at or contact.added_at) %}
-          <tr data-prospect-row data-name="{{ contact.display_name }}" data-query="{{ contact.display_name }} {{ contact.headline }} {{ contact.company|default('') }} {{ contact.location }} {{ contact.industry|default('') }}"
-              data-score="{{ contact.relevance if contact.reason else '' }}" data-date="{{ sort_date.isoformat() if sort_date else '' }}"
-              data-status="{{ t('prospecting.ignored') if ignored else (message_status if added or contact.draft_message else t('prospecting.suggestions')) }}"
-              data-relation="{{ t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) }}"
-              data-location="{{ contact.location }}" data-industry="{{ contact.industry|default('') }}">
-            <td><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}"></td>
-            <td>
+          <div data-prospect-row>
+            <div><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}"></div>
+            <div data-grid-value="{{ contact.display_name }} {{ contact.headline }} {{ contact.company|default('') }}">
               <div class="prospectingProfile">
                 <span class="prospectingAvatar" aria-hidden="true">
                   <span>{{ contact.display_name[:1]|upper }}</span>
@@ -113,17 +128,18 @@
                   <small>{{ contact.location }}{% if contact.industry %} · {{ contact.industry }}{% endif %}</small>
                 </div>
               </div>
-            </td>
-            <td>{% if contact.reason %}<strong class="prospectScore prospectScore--{{ 'high' if contact.relevance >= 75 else ('medium' if contact.relevance >= 60 else 'low') }}">{{ contact.relevance }}/100</strong><div>{{ contact.reason }}</div>{% else %}{{ t('prospecting.unranked') }}{% endif %}</td>
-            {% if added %}
-            <td>
-              <div>{{ t('prospecting.invitation.label') }} · {{ t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) }}</div>
-              <div>{{ t('prospecting.personalized_message') }} · {{ message_status }}</div>
-            </td>
-            {% endif %}
+            </div>
+            <div data-grid-value="{{ contact.relevance if contact.reason else '' }}">
+              {% if contact.reason %}<strong class="prospectScore prospectScore--{{ 'high' if contact.relevance >= 75 else ('medium' if contact.relevance >= 60 else 'low') }}">{{ contact.relevance }}/100</strong><div class="prospectScoreReason">{{ contact.reason }}</div>{% else %}{{ t('prospecting.unranked') }}{% endif %}
+            </div>
+            <div data-grid-value="{{ status_label }}">{{ status_label }}{% if added %}<small>{{ relation_label }}</small>{% endif %}</div>
+            <div>{{ relation_label }}</div>
+            <div>{{ contact.location }}</div>
+            <div>{{ contact.industry|default('') }}</div>
+            <div data-grid-value="{{ sort_date.isoformat() if sort_date else '' }}">{% if sort_date %}<time datetime="{{ sort_date.isoformat() }}">{{ sort_date.strftime('%Y-%m-%d') }}</time>{% endif %}</div>
             {% set locked = ignored or contact.status in ['pending', 'sent', 'unknown'] %}
-            <td class="prospectingHook"><textarea name="message:{{ contact.profile_slug }}" rows="5" maxlength="3000" aria-label="{{ t('prospecting.personalized_message') }} · {{ contact.display_name }}" placeholder="{{ t('prospecting.hook_pending') }}" {% if locked %}readonly{% endif %}>{{ contact.draft_message|default('') }}</textarea></td>
-            <td class="prospectingRowActions">
+            <div><div class="prospectingHook"><textarea name="message:{{ contact.profile_slug }}" rows="3" maxlength="3000" aria-label="{{ t('prospecting.personalized_message') }} · {{ contact.display_name }}" placeholder="{{ t('prospecting.hook_pending') }}" {% if locked %}readonly{% endif %}>{{ contact.draft_message|default('') }}</textarea></div></div>
+            <div><div class="prospectingRowActions">
               <a class="btn secondary tiny" href="{{ endpoint }}/prospects/{{ contact.profile_slug|urlencode }}">{{ t('prospecting.view_prospect') }}</a>
               {% if not locked %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/save-message">{{ t('prospecting.save_message') }}</button>{% endif %}
               {% if not added and not ignored %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.add_one') }}</button>{% endif %}
@@ -136,17 +152,11 @@
               <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.prepare.message') }}</button>
               {% endif %}
               {% endif %}
-            </td>
-          </tr>
+            </div></div>
+          </div>
           {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <p data-prospect-empty hidden>{{ t('prospecting.no_filtered') }}</p>
-    <div class="prospectingActions" data-prospect-paging hidden>
-      <button class="btn" type="button" data-prospect-page="-1">{{ t('prospecting.previous_page') }}</button>
-      <span data-prospect-page-label data-label="{{ t('prospecting.page_count', page='{page}', total='{total}') }}"></span>
-      <button class="btn" type="button" data-prospect-page="1">{{ t('prospecting.next_page') }}</button>
+        </div>
+      </div>
     </div>
     <div data-prospect-bulk>
     {% if added and account and configured %}

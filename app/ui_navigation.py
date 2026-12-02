@@ -16,6 +16,14 @@ def breadcrumb_items(request, translate):
     }
     if path == "/app/dashboard":
         return [{**home, "url": ""}]
+    if path == "/app/prospecting" or path.startswith("/app/prospecting/"):
+        child = {
+            "/app/prospecting/outreach": "prospecting.outreach.title",
+            "/app/prospecting/settings": "prospecting.outreach.settings",
+            "/app/prospecting/campaigns/new": "prospecting.new_campaign",
+        }.get(path, "prospecting.campaigns")
+        return [home, {"text": translate("prospecting.nav"), "url": "/app/prospecting" if path != "/app/prospecting" else ""},
+                {"text": translate(child), "url": ""}]
     parent = next((prefix for prefix in sections if path == prefix or path.startswith(prefix + "/")), None)
     if not parent:
         return []

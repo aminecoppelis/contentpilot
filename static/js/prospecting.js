@@ -91,78 +91,67 @@
   }
 
   document.querySelectorAll('[data-prospect-table]').forEach(form => {
-    const body = form.querySelector('tbody');
-    const rows = [...body.querySelectorAll('[data-prospect-row]')];
-    const filters = form.querySelector('[data-prospect-filters]');
-    const categoryFilters = [...filters.querySelectorAll('[data-prospect-filter]')];
-    const query = filters.querySelector('[data-prospect-query]');
-    const score = filters.querySelector('[data-prospect-score]');
-    const sort = filters.querySelector('[data-prospect-sort]');
+    const source = form.querySelector('[data-syncfusion-source]');
+    const rows = [...source.querySelectorAll('[data-prospect-row]')].map(row => ({
+      checkbox: row.querySelector('input[name="slugs"]'),
+      message: row.querySelector('textarea'),
+    }));
     const selection = form.querySelector('[data-prospect-selected]');
     const bulk = form.querySelector('[data-prospect-bulk]');
-    const previous = form.querySelector('[data-prospect-page="-1"]');
-    const next = form.querySelector('[data-prospect-page="1"]');
-    const pageLabel = form.querySelector('[data-prospect-page-label]');
-    const pageSize = 10;
-    const locale = document.documentElement.lang || undefined;
-    const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase(locale);
-    const checkbox = row => row.querySelector('input[name="slugs"]');
-    let page = 0;
-    let filtered = rows;
-
-    for (const select of categoryFilters) {
-      const options = new Set(rows.map(row => row.dataset[select.dataset.prospectFilter]).filter(Boolean));
-      [...options].sort((a, b) => a.localeCompare(b, locale)).forEach(value => select.add(new Option(value, value)));
-    }
+    let grid;
+    let submitPath = '';
+    document.addEventListener('pg:grid-ready', event => {
+      if (event.detail.source === source) grid = event.detail.grid;
+    });
 
     function updateSelection() {
-      const count = rows.filter(row => checkbox(row).checked).length;
+      const count = rows.filter(row => row.checkbox.checked).length;
       selection.textContent = selection.dataset.label.replace('{count}', count);
       bulk.hidden = count === 0;
     }
 
-    function render() {
-      const term = normalize(query.value.trim());
-      filtered = rows.filter(row => normalize(row.dataset.query).includes(term)
-        && (!score.value || (row.dataset.score !== '' && Number(row.dataset.score) >= Number(score.value)))
-        && categoryFilters.every(select => !select.value || select.value === row.dataset[select.dataset.prospectFilter]));
-      filtered.sort((a, b) => {
-        if (sort.value === 'date') return b.dataset.date.localeCompare(a.dataset.date);
-        if (sort.value === 'name') return a.dataset.name.localeCompare(b.dataset.name, locale);
-        return (b.dataset.score === '' ? -1 : Number(b.dataset.score))
-          - (a.dataset.score === '' ? -1 : Number(a.dataset.score));
-      });
-      const total = Math.max(1, Math.ceil(filtered.length / pageSize));
-      const visible = new Set(filtered.slice(page * pageSize, (page + 1) * pageSize));
-      rows.forEach(row => { row.hidden = !visible.has(row); });
-      visible.forEach(row => body.appendChild(row));
-      form.querySelector('[data-prospect-empty]').hidden = filtered.length !== 0;
-      form.querySelector('[data-prospect-paging]').hidden = total <= 1;
-      pageLabel.textContent = pageLabel.dataset.label.replace('{page}', page + 1).replace('{total}', total);
-      previous.disabled = page === 0;
-      next.disabled = page + 1 >= total;
-      updateSelection();
+    function pickedRows(scope) {
+      if (!grid) return rows;
+      if (scope === 'page') return grid.getCurrentViewRecords().map(record => rows[Number(record.__key)]);
+      const records = grid.filterSettings.columns.length || grid.searchSettings.key
+        ? grid.getFilteredRecords() : grid.dataSource;
+      return records.map(record => rows[Number(record.__key)]);
     }
 
-    filters.addEventListener('input', () => { page = 0; render(); });
-    filters.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+    form.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && event.target.matches('.e-toolbar input, .e-filterbar input')) {
+        event.preventDefault();
+      }
+    });
+    form.addEventListener('submit', event => {
+      submitPath = new URL(event.submitter?.getAttribute('formaction') || form.action, window.location.href).pathname;
+    });
+    // Syncfusion removes off-page cells from the DOM. Keep their inputs in the bulk POST.
+    form.addEventListener('formdata', event => {
+      const data = event.formData;
+      const selected = rows.filter(row => row.checkbox.checked);
+      const single = data.get('single');
+      data.delete('slugs');
+      rows.forEach(row => data.delete(row.message.name));
+      selected.forEach(row => data.append('slugs', row.checkbox.value));
+      if (/\/(contacts|send|save-message)$/.test(submitPath || new URL(form.action).pathname)) {
+        const recipients = single ? rows.filter(row => row.checkbox.value === single) : selected;
+        recipients.forEach(row => data.append(row.message.name, row.message.value));
+      }
+    });
     form.addEventListener('change', event => {
       if (event.target.name === 'slugs') updateSelection();
     });
     form.addEventListener('click', event => {
       const pick = event.target.dataset.prospectPick;
-      const step = event.target.dataset.prospectPage;
-      if (step) { page += Number(step); render(); }
       if (!pick) return;
-      const picked = pick === 'filtered' ? filtered : filtered.slice(page * pageSize, (page + 1) * pageSize);
-      if (pick !== 'page') rows.forEach(row => { checkbox(row).checked = false; });
-      if (pick !== 'clear') picked.forEach(row => { checkbox(row).checked = true; });
+      if (pick !== 'page') rows.forEach(row => { row.checkbox.checked = false; });
+      if (pick !== 'clear') pickedRows(pick).forEach(row => { row.checkbox.checked = true; });
       edited = true;
       updateSelection();
     });
-    filters.hidden = false;
     form.querySelector('[data-prospect-selection]').hidden = false;
-    render();
+    updateSelection();
   });
 
   function renderStats() {

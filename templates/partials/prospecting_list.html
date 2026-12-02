@@ -2,33 +2,32 @@
   <div class="prospectingActions">
     <h2 id="prospecting-campaigns">{{ t('prospecting.campaigns') }}</h2>
     <a class="btn btn-primary" href="/app/prospecting/campaigns/new">{{ t('prospecting.new_campaign') }}</a>
-    <a class="btn" href="/app/prospecting/outreach">{{ t('prospecting.outreach.title') }}</a>
-    <a class="btn" href="/app/prospecting/settings">{{ t('prospecting.outreach.settings') }}</a>
   </div>
   {% if campaigns %}
   <div class="tableWrap">
     {% include 'partials/grid_loading.html' %}
-    <table data-syncfusion="true" data-grid-view="prospecting_campaigns">
-      <thead><tr>
-        <th>{{ t('prospecting.campaign_name') }}</th><th>{{ t('common.status') }}</th>
-        <th>{{ t('prospecting.progress') }}</th><th>{{ t('prospecting.found') }}</th><th>{{ t('prospecting.qualified') }}</th>
-        <th>{{ t('prospecting.added') }}</th><th>{{ t('prospecting.invitation.invited') }}</th>
-        <th>{{ t('prospecting.invitation.connected') }}</th><th>{{ t('prospecting.status.sent') }}</th>
-        <th>{{ t('prospecting.status.failed') }}</th><th>{{ t('prospecting.status.unknown') }}</th><th>{{ t('prospecting.outreach.replies') }}</th>
-        <th>{{ t('common.actions') }}</th>
-      </tr></thead>
-      <tbody id="prospectingCampaignRows">
-        {% for item in campaigns %}
-        <tr data-prospecting-id="{{ item.id }}" data-search-status="{{ item.search_status }}" data-row-url="/app/prospecting/campaigns/{{ item.id }}" tabindex="0">
-          <td><strong>{{ item.name }}</strong></td>
-          <td><span data-stat="status" class="statusPill">{{ t('prospecting.search_status.' ~ item.search_status) }}</span></td>
-          <td data-grid-value="{{ item.search_progress }}"><span data-stat="progress">{{ item.search_progress }}%</span><progress data-meter value="{{ item.search_progress }}" max="100" aria-label="{{ t('prospecting.progress') }}"></progress></td>
-          {% for key in ['found', 'qualified', 'added', 'invited', 'connected', 'sent', 'failed', 'review', 'replies'] %}<td><span data-stat="{{ key }}">{{ item[key] }}</span></td>{% endfor %}
-          <td><a class="btn secondary tiny" href="/app/prospecting/campaigns/{{ item.id }}">{{ t('prospecting.open_campaign') }}</a></td>
-        </tr>
+    <div data-syncfusion-source data-grid-view="prospecting_campaigns">
+      <div data-grid-header hidden>
+        <div data-grid-width="230">{{ t('prospecting.campaign_name') }}</div>
+        <div data-grid-width="145">{{ t('common.status') }}</div>
+        <div data-grid-width="130">{{ t('prospecting.progress') }}</div>
+        {% for key in ['found', 'qualified', 'added', 'invitation.invited', 'invitation.connected', 'status.sent', 'status.failed', 'status.unknown', 'outreach.replies'] %}
+        <div data-grid-type="number" data-grid-width="112">{{ t('prospecting.' ~ key) }}</div>
         {% endfor %}
-      </tbody>
-    </table>
+        <div data-grid-action data-grid-width="130">{{ t('common.actions') }}</div>
+      </div>
+      <div data-grid-rows>
+        {% for item in campaigns %}
+        <div data-prospecting-id="{{ item.id }}" data-search-status="{{ item.search_status }}" data-row-url="/app/prospecting/campaigns/{{ item.id }}" tabindex="0">
+          <div><strong>{{ item.name }}</strong></div>
+          <div><span data-stat="status" class="statusPill">{{ t('prospecting.search_status.' ~ item.search_status) }}</span></div>
+          <div data-grid-value="{{ item.search_progress }}"><span data-stat="progress">{{ item.search_progress }}%</span><progress data-meter value="{{ item.search_progress }}" max="100" aria-label="{{ t('prospecting.progress') }}"></progress></div>
+          {% for key in ['found', 'qualified', 'added', 'invited', 'connected', 'sent', 'failed', 'review', 'replies'] %}<div><span data-stat="{{ key }}">{{ item[key] }}</span></div>{% endfor %}
+          <div><a class="btn secondary tiny" href="/app/prospecting/campaigns/{{ item.id }}">{{ t('prospecting.open_campaign') }}</a></div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
   </div>
   {% else %}<p>{{ t('prospecting.empty_campaigns') }}</p>{% endif %}
 </section>
