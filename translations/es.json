@@ -1,4 +1,8 @@
 {
+  "sd.a.generate_now": "Generar el post ahora",
+  "sd.a.generate_selection_now": "Generar ahora la selección",
+  "js.strat.generate_now_queued": "Se añadieron {count} tareas a la cola. Los borradores aparecerán en la pestaña Publicaciones.",
+  "js.strat.generate_now_unavailable": "Ninguna de las acciones seleccionadas se puede generar ahora. Comprueba si ya existe un post o si se está generando.",
   "net.facebook_pages.title": "Elegir páginas de Facebook",
   "net.facebook_pages.hint": "Selecciona las páginas que quieres conectar a este espacio de trabajo.",
   "net.facebook_pages.required": "Selecciona al menos una página.",

@@ -409,26 +409,26 @@
     }
   });
 
-  async function schedulePostsFromActions(actionIds,trigger){
+  async function runActionPosts(actionIds,generateNow){
     actionIds=(actionIds||[]).filter(Boolean);
     if(!strategyId){detailToast(window.t('js.strat.not_found'),'error');return;}
     if(!actionIds.length){detailToast(window.t('js.strat.pick_action'),'error');return;}
-    var controls=Array.prototype.slice.call(document.querySelectorAll('.actionBulkBox,.actionRun,#bulkLaunchActions,#selectAllActions,#toggleBulkMode'));
-    if(trigger)controls.push(trigger);
-    controls.forEach(function(el){if(el){el.disabled=true;el.classList.add('isSaving');}});
+    var controls=Array.prototype.slice.call(document.querySelectorAll('.actionBulkBox,.actionRun,.actionGenerateNow,.actionScheduleManual,#bulkLaunchActions,#bulkGenerateNow,#selectAllActions,#toggleBulkMode'));
+    var previouslyDisabled=controls.map(function(el){return el.disabled;});
+    controls.forEach(function(el){el.disabled=true;el.classList.add('isSaving');});
     try{
       var result=await detailApi({
-        action:actionIds.length>1?'bulk_schedule_action_posts':'schedule_action_posts',
+        action:generateNow?'generate_posts_now':(actionIds.length>1?'bulk_schedule_action_posts':'schedule_action_posts'),
         strategy_id:strategyId,
         action_id:actionIds.length===1?actionIds[0]:'',
         action_ids:actionIds,
-        auto_plan:true
+        auto_plan:!generateNow
       });
-      detailToast(window.t('js.strat.actions_planned'),'success');
+      detailToast(generateNow?result.message:window.t('js.strat.actions_planned'),'success');
       setTimeout(function(){location.reload();},450);
     }catch(error){
-      controls.forEach(function(el){if(el){el.disabled=false;el.classList.remove('isSaving');}});
-      detailToast(window.t('js.strat.plan_failed'),'error');
+      controls.forEach(function(el,index){el.disabled=previouslyDisabled[index];el.classList.remove('isSaving');});
+      detailToast(generateNow?(error.message||window.t('js.strat.generate_now_unavailable')):window.t('js.strat.plan_failed'),'error');
     }
   }
 
@@ -436,10 +436,10 @@
     var list=document.getElementById('actionsList');
     return Boolean(list&&list.classList.contains('bulkMode'));
   }
-  function selectedBulkActionIds(){
+  function selectedBulkActionIds(capability){
     if(!isBulkMode())return [];
     return Array.prototype.slice.call(document.querySelectorAll('.actionBulkBox'))
-      .filter(function(input){return input&&input.checked&&!input.disabled;})
+      .filter(function(input){return input&&input.checked&&!input.disabled&&(!capability||input.getAttribute(capability)==='true');})
       .map(function(input){return input.getAttribute('data-action-id')||'';})
       .filter(Boolean);
   }
@@ -448,10 +448,12 @@
     var count=selectedBulkActionIds().length;
     var label=document.getElementById('bulkActionCount');
     var bulkBtn=document.getElementById('bulkLaunchActions');
+    var generateBtn=document.getElementById('bulkGenerateNow');
     var selectBtn=document.getElementById('selectAllActions');
     var toggleBtn=document.getElementById('toggleBulkMode');
     if(label){label.textContent=bulk?window.t('js.strat.n_selected',{count:count}):'';label.style.display=bulk?'':'none';}
-    if(bulkBtn)bulkBtn.disabled=!bulk||count===0;
+    if(bulkBtn)bulkBtn.disabled=!selectedBulkActionIds('data-can-plan').length;
+    if(generateBtn)generateBtn.disabled=!selectedBulkActionIds('data-can-generate-now').length;
     if(selectBtn)selectBtn.disabled=!bulk;
     if(toggleBtn)toggleBtn.textContent=bulk?window.t('js.strat.exit_selection'):window.t('js.strat.select_many');
   }
@@ -490,9 +492,13 @@
     var clearPending=event.target&&event.target.closest?event.target.closest('#clearPendingCalendarTasks'):null;
     if(clearPending){event.preventDefault();clearPendingCalendarTasks(clearPending);return;}
     var bulkLaunch=event.target&&event.target.closest?event.target.closest('#bulkLaunchActions'):null;
-    if(bulkLaunch){event.preventDefault();schedulePostsFromActions(selectedBulkActionIds(),bulkLaunch);return;}
+    if(bulkLaunch){event.preventDefault();runActionPosts(selectedBulkActionIds('data-can-plan'),false);return;}
+    var bulkGenerate=event.target&&event.target.closest?event.target.closest('#bulkGenerateNow'):null;
+    if(bulkGenerate){event.preventDefault();runActionPosts(selectedBulkActionIds('data-can-generate-now'),true);return;}
+    var actionGenerate=event.target&&event.target.closest?event.target.closest('.actionGenerateNow'):null;
+    if(actionGenerate){event.preventDefault();runActionPosts([actionGenerate.getAttribute('data-action-id')],true);return;}
     var actionRun=event.target&&event.target.closest?event.target.closest('.actionRun'):null;
-    if(actionRun){event.preventDefault();schedulePostsFromActions([actionRun.getAttribute('data-action-id')],actionRun);return;}
+    if(actionRun){event.preventDefault();runActionPosts([actionRun.getAttribute('data-action-id')],false);return;}
     var actionScheduleManual=event.target&&event.target.closest?event.target.closest('.actionScheduleManual'):null;
     if(actionScheduleManual){event.preventDefault();window.openCalendarTaskModal('','','','',actionScheduleManual.getAttribute('data-action-id'));return;}
     var actionComplete=event.target&&event.target.closest?event.target.closest('.actionComplete'):null;

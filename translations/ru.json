@@ -1,4 +1,8 @@
 {
+  "sd.a.generate_now": "Создать пост сейчас",
+  "sd.a.generate_selection_now": "Создать выбранные посты сейчас",
+  "js.strat.generate_now_queued": "Задач в очереди: {count}. Черновики появятся на вкладке публикаций.",
+  "js.strat.generate_now_unavailable": "Ни одно из выбранных действий нельзя выполнить сейчас. Проверьте, есть ли уже пост или идёт ли его создание.",
   "net.facebook_pages.title": "Выберите страницы Facebook",
   "net.facebook_pages.hint": "Выберите страницы для подключения к этому рабочему пространству.",
   "net.facebook_pages.required": "Выберите хотя бы одну страницу.",

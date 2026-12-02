@@ -1,4 +1,8 @@
 {
+  "sd.a.generate_now": "Generate post now",
+  "sd.a.generate_selection_now": "Generate selected posts now",
+  "js.strat.generate_now_queued": "{count} generation job(s) queued. Drafts will appear in the Posts tab.",
+  "js.strat.generate_now_unavailable": "None of the selected actions can be generated now. Check whether a post already exists or generation is in progress.",
   "net.facebook_pages.title": "Choose Facebook Pages",
   "net.facebook_pages.hint": "Select the Pages to connect to this workspace.",
   "net.facebook_pages.required": "Select at least one Page.",

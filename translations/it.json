@@ -1,4 +1,8 @@
 {
+  "sd.a.generate_now": "Genera il post adesso",
+  "sd.a.generate_selection_now": "Genera ora la selezione",
+  "js.strat.generate_now_queued": "{count} generazioni in coda. Le bozze appariranno nella scheda Post.",
+  "js.strat.generate_now_unavailable": "Nessuna delle azioni selezionate può essere generata ora. Verifica se esiste già un post o se la generazione è in corso.",
   "net.facebook_pages.title": "Scegli le Pagine Facebook",
   "net.facebook_pages.hint": "Seleziona le Pagine da collegare a questo spazio di lavoro.",
   "net.facebook_pages.required": "Seleziona almeno una Pagina.",

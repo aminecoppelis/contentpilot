@@ -146,7 +146,8 @@
       <div class="actionBulkButtons">
         <button type="button" class="btn secondary tiny" id="toggleBulkMode">{{ t('sd.a.select_many') }}</button>
         <button type="button" class="btn secondary tiny" id="selectAllActions" disabled>{{ t('sd.a.select_all') }}</button>
-        <button type="button" class="btn primary tiny" id="bulkLaunchActions" disabled>{{ t('sd.a.plan_selection') }}</button>
+        <button type="button" class="btn secondary tiny" id="bulkLaunchActions" disabled>{{ t('sd.a.plan_selection') }}</button>
+        <button type="button" class="btn primary tiny" id="bulkGenerateNow" disabled>{{ t('sd.a.generate_selection_now') }}</button>
         <button type="button" class="btn danger tiny" id="clearPendingCalendarTasks" data-clearable-count="{{ clearable_calendar_count or 0 }}" {% if not clearable_calendar_count %}disabled{% endif %}>{{ t('sd.a.clear_tasks') }}{% if clearable_calendar_count %} ({{ clearable_calendar_count }}){% endif %}</button>
       </div>
     </div>
@@ -154,7 +155,10 @@
       {% for action in actions %}
       <article class="strategyActionCard actionRow {{ action.status or 'pending' }}" data-action-id="{{ action.id }}">
         <label class="actionBulkSelect" title="{{ t('sd.a.select_for_bulk') }}">
-          <input type="checkbox" class="actionBulkBox" data-action-id="{{ action.id }}" {% if not action.can_plan %}disabled{% endif %}>
+          <input type="checkbox" class="actionBulkBox" data-action-id="{{ action.id }}"
+                 data-can-plan="{{ 'true' if action.can_plan else 'false' }}"
+                 data-can-generate-now="{{ 'true' if action.can_generate_now else 'false' }}"
+                 {% if not action.can_plan and not action.can_generate_now %}disabled{% endif %}>
         </label>
         <div class="strategyActionMain">
           <div class="strategyActionHead">
@@ -201,7 +205,10 @@
             </div>
           {% endif %}
           <div class="actionControls">
-            <button type="button" class="btn primary tiny actionRun" data-action-id="{{ action.id }}" data-planning-state="{{ action.plan_status }}" {% if not action.can_plan %}disabled title="{{ t('sd.a.already_planned.title') }}"{% endif %}>{{ t('sd.a.done_generated') if action.plan_status == 'generated' else (t('sd.a.generating') if action.plan_status == 'generating' else (t('sd.a.already_planned') if action.has_active_plan else t('sd.a.plan_auto'))) }}</button>
+            {% if action.can_generate_now %}
+            <button type="button" class="btn primary tiny actionGenerateNow" data-action-id="{{ action.id }}">{{ t('sd.a.generate_now') }}</button>
+            {% endif %}
+            <button type="button" class="btn {{ 'secondary' if action.can_generate_now else 'primary' }} tiny actionRun" data-action-id="{{ action.id }}" data-planning-state="{{ action.plan_status }}" {% if not action.can_plan %}disabled title="{{ t('sd.a.already_planned.title') }}"{% endif %}>{{ t('sd.a.done_generated') if action.plan_status == 'generated' else (t('sd.a.generating') if action.plan_status == 'generating' else (t('sd.a.already_planned') if action.has_active_plan else t('sd.a.plan_auto'))) }}</button>
             <button type="button" class="btn secondary tiny actionScheduleManual" data-action-id="{{ action.id }}" {% if not action.can_plan %}disabled title="{{ t('sd.a.already_planned.title') }}"{% endif %}>{{ t('sd.a.plan_manual') }}</button>
             <button type="button" class="btn secondary tiny actionComplete" data-action-id="{{ action.id }}" data-next-status="{{ 'pending' if action.status == 'done' else 'done' }}">{{ t('sd.a.reopen') if action.status == 'done' else t('sd.a.mark_done') }}</button>
           </div>
@@ -307,7 +314,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script src="/static/js/strategies.js?v=37-accessible-tabs"></script>
+<script src="/static/js/strategies.js?v=38-generate-now"></script>
 <script>window.__PG_PUBLICATION_CALENDAR={timezone:{{ auth_user.timezone|tojson }},strategyId:{{ selected.id|tojson }}};</script>
 <script src="/static/js/publication-calendar.js?v=6-datetime-picker"></script>
 {% endblock %}

@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
-from app.database import get_pool
+from app.database import get_pool, sql
 from app.dependencies.auth import require_auth
 from app.services import ai
 from app.services.ai import AIGenerationError
@@ -51,6 +51,7 @@ STRATEGY_STATUS_LABELS = {
     "generating": "Génération en cours", "draft": "Brouillon",
     "active": "Active", "failed": "Échec", "archived": "Archivée",
 }
+NON_GENERATABLE_ACTION_STATUSES = {"done", "skipped", "cancelled", "canceled", "generated", "completed"}
 PLATFORM_LABELS = {"facebook": "Facebook", "instagram": "Instagram", "buffer": "Buffer", "linkedin": "LinkedIn", "youtube": "YouTube"}
 
 STRATEGY_LANGUAGES = {
@@ -155,6 +156,18 @@ async def _reschedule_calendar_task(conn, *, calendar_id: str, strategy_id: str,
             "status_code": 200}
 
 
+def json_object(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            return {}
+    return {}
+
+
 @router.get("/strategies", response_class=HTMLResponse)
 async def get_strategies(request: Request, strategy_id: str | None = None, page: int = 1,
                          action_page: int = 1, post_page: int = 1, status: str = "all",
@@ -162,19 +175,6 @@ async def get_strategies(request: Request, strategy_id: str | None = None, page:
     """Liste des stratégies ou détail d'une stratégie lorsque strategy_id est fourni."""
     use_grid = bool(get_settings().syncfusion_license_key.strip())
     pool = get_pool()
-
-    def json_object(value):
-        if isinstance(value, dict):
-            return value
-        if value in (None, ""):
-            return {}
-        if isinstance(value, str):
-            try:
-                parsed = json.loads(value)
-                return parsed if isinstance(parsed, dict) else {}
-            except (TypeError, ValueError, json.JSONDecodeError):
-                return {}
-        return {}
 
     def json_list(value):
         if isinstance(value, list):
@@ -589,7 +589,7 @@ async def get_strategies(request: Request, strategy_id: str | None = None, page:
             plan_cfg = kpi.get("calendar_plan") if isinstance(kpi.get("calendar_plan"), dict) else {}
             action_item["deliverable"] = str(kpi.get("deliverable") or "").strip()
             action_item["content_format"] = str(kpi.get("content_format") or kpi.get("format") or "").strip()
-            action_item["requires_post_generation"] = bool(plan_cfg.get("generation_required") is True or plan_cfg.get("requires_post_generation") is True)
+            action_item["requires_post_generation"] = _action_requires_generation(action_item, kpi, plan_cfg)
             rows_for_action = sorted(plans_by_action.get(str(action_item.get("id") or ""), []), key=lambda row: row.get("planned_for") or datetime.max.replace(tzinfo=timezone.utc))
             active_plan = next((row for row in rows_for_action if str(row.get("status") or "").lower() in active_plan_statuses), None)
             action_item["has_active_plan"] = active_plan is not None
@@ -616,6 +616,18 @@ async def get_strategies(request: Request, strategy_id: str | None = None, page:
             # chaque intervention expose directement les posts créés par ses
             # créneaux, sans obliger l'utilisateur à les retrouver dans la liste globale.
             action_item["linked_posts"] = posts_by_action.get(str(action_item.get("id") or ""), [])
+            generation_plan = next((row for row in rows_for_action if str(row.get("status") or "").lower() in
+                                    active_plan_statuses | {"processing", "retry", "pending_reschedule"}), None)
+            action_item["can_generate_now"] = (
+                action_item["requires_post_generation"] and not action_item["linked_posts"]
+                and not any(row.get("active_request_exists") for row in rows_for_action)
+                and str(action_item.get("status") or "").lower() not in NON_GENERATABLE_ACTION_STATUSES
+                and (generation_plan is None or (
+                    generation_plan.get("status") == "scheduled" and not generation_plan.get("is_past")
+                    and not generation_plan.get("triggered_at") and not generation_plan.get("active_request_exists")
+                    and action_item["plan_generation_required"]
+                ))
+            )
 
         return templates.TemplateResponse(request, "strategies/detail.html", {
             "auth_user": user,
@@ -1132,8 +1144,70 @@ async def post_strategy_generate_more_actions(payload: dict = Body(...), user=De
 
 
 
+def _action_requires_generation(action: dict, kpi: dict, plan: dict) -> bool:
+    for key in ("generation_required", "requires_post_generation"):
+        explicit = strategy_calendar_n8n.explicit_boolean(plan.get(key))
+        if explicit is not None:
+            return explicit
+    kind = str(plan.get("schedule_kind") or "").strip().lower()
+    if kind:
+        return kind == "publishable_content"
+    return strategy_calendar_n8n.action_requires_post_generation({
+        **action, "deliverable": kpi.get("deliverable"), "format": kpi.get("content_format") or kpi.get("format"),
+        "deliverable_kind": kpi.get("deliverable_kind"), "format_kind": kpi.get("format_kind"),
+    })
+
+
+async def _queue_strategy_posts_now(strategy_id: str, action_ids: list[str], user, locale: str):
+    pool = get_pool()
+    queued, advanced = 0, 0
+    async with pool.acquire() as conn, conn.transaction():
+        owned = await conn.fetchval(
+            """SELECT 1 FROM public.app_growth_strategies
+            WHERE id=$1::uuid AND workspace_id=$2::uuid AND COALESCE(status,'draft')<>'archived'""",
+            strategy_id, user.active_workspace_id,
+        )
+        if not owned:
+            return JSONResponse({"success": False, "message": translate("js.strat.not_found", locale)}, status_code=404)
+        # Other planning operations already lock the same action rows before inserting calendar entries.
+        rows = await conn.fetch(
+            """SELECT id::text,title,description,category,status,kpi
+            FROM public.app_growth_strategy_actions
+            WHERE strategy_id=$1::uuid AND workspace_id=$2::uuid AND id=ANY($3::uuid[])
+            ORDER BY id FOR UPDATE""", strategy_id, user.active_workspace_id, action_ids,
+        )
+        selected = []
+        for row in rows:
+            action = dict(row)
+            kpi = json_object(action["kpi"])
+            plan = kpi.get("calendar_plan")
+            if (str(action.get("status") or "").lower() not in NON_GENERATABLE_ACTION_STATUSES
+                    and _action_requires_generation(action, kpi, plan if isinstance(plan, dict) else {})):
+                selected.append(action["id"])
+        if selected:
+            await conn.execute("SELECT set_config('TimeZone',$1::text,true)", user.timezone)
+            advanced = await conn.fetchval(sql("strategy/advance_generation_now.sql"),
+                                           strategy_id, user.active_workspace_id, selected)
+            result = await conn.fetchrow(
+                strategy_calendar_n8n.GENERATE_NOW_SQL,
+                str(user.active_workspace_id), strategy_id, "", "bulk_generate_action_posts",
+                "in_progress", "true", "", json.dumps(selected), str(user.id),
+                "", "", "", "", "", "", "",
+            )
+            queued = int(result["calendar_count"] or 0) if result else 0
+
+    count = queued + int(advanced or 0)
+    if not count:
+        return JSONResponse({"success": False, "message": translate("js.strat.generate_now_unavailable", locale)},
+                            status_code=409)
+    return JSONResponse({
+        "success": True, "queued_count": count, "skipped_count": len(action_ids) - count,
+        "message": translate("js.strat.generate_now_queued", locale, count=count),
+    })
+
+
 @router.post("/strategies/action")
-async def post_strategies_action(payload: dict = Body(...), user=Depends(require_auth)):
+async def post_strategies_action(request: Request, payload: dict = Body(...), user=Depends(require_auth)):
     """Applique une action stratégie selon le workflow n8n V90 fourni.
 
     Les actions canoniques sont celles du nœud « Préparer action stratégie » :
@@ -1141,14 +1215,21 @@ async def post_strategies_action(payload: dict = Body(...), user=Depends(require
     actions sélectionnées. La création du sujet reste du ressort du worker à
     l'échéance et uniquement lorsque generation_required=true.
     """
-    pool = get_pool()
     raw_action = str(payload.get("action") or "").strip()
     strategy_id = str(payload.get("strategy_id") or "").strip()
     if not raw_action:
         return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": "Action manquante."}, status_code=422)
     if not strategy_calendar_n8n.is_uuid(strategy_id):
         return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": "strategy_id invalide."}, status_code=422)
+    if raw_action == "generate_posts_now":
+        locale = resolve_locale(request)
+        action_ids = strategy_calendar_n8n.uuid_list(payload.get("action_ids") or payload.get("action_id"))
+        if not action_ids:
+            return JSONResponse({"success": False, "message": translate("js.strat.pick_action", locale)}, status_code=422)
+        selected = list(dict.fromkeys(action_id.lower() for action_id in action_ids))
+        return await _queue_strategy_posts_now(strategy_id, selected, user, locale)
 
+    pool = get_pool()
     # Alias de compatibilité avec l'interface Python antérieure. L'interface V90
     # corrigée envoie directement les noms n8n ci-dessous.
     action = raw_action

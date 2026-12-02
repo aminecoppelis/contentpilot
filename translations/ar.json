@@ -1,4 +1,8 @@
 {
+  "sd.a.generate_now": "إنشاء المنشور الآن",
+  "sd.a.generate_selection_now": "إنشاء المنشورات المختارة الآن",
+  "js.strat.generate_now_queued": "عدد مهام الإنشاء في قائمة الانتظار: {count}. ستظهر المسودات في تبويب المنشورات.",
+  "js.strat.generate_now_unavailable": "لا يمكن إنشاء منشور لأي من الإجراءات المختارة الآن. تحقّق مما إذا كان المنشور موجودًا أو يجري إنشاؤه.",
   "net.facebook_pages.title": "اختيار صفحات فيسبوك",
   "net.facebook_pages.hint": "اختر الصفحات التي تريد ربطها بمساحة العمل هذه.",
   "net.facebook_pages.required": "اختر صفحة واحدة على الأقل.",

@@ -25,6 +25,37 @@ APPLY_ACTION_SQL_USER_TZ = APPLY_ACTION_SQL.replace(
     "|| ' ' || COALESCE(NULLIF(base.kpi#>>'{calendar_plan,audience_timezone}',''),'Europe/Paris') || '.'",
 )
 
+# The manual "generate now" action reuses the normal calendar payload and
+# worker, with an immediately due generation and no planning checkpoints.
+GENERATE_NOW_SQL = re.sub(
+    r"COALESCE\(\(SELECT calendar_planned_for FROM p\), \([\s\S]*?\)\) AS planned_for,",
+    "now() AS planned_for,",
+    APPLY_ACTION_SQL_USER_TZ,
+    count=1,
+).replace(
+    "AND sp.workspace_id IS NOT NULL",
+    "AND sp.workspace_id IS NOT NULL AND sp.generation_required",
+).replace(
+    "AND ac.workspace_id IS NOT NULL",
+    "AND false",
+).replace(
+    "FROM active_existing_calendar\n    ) ranked",
+    "FROM active_existing_calendar\n      WHERE action_id IN (SELECT action_id::text FROM selected_action_ids)\n    ) ranked",
+).replace(
+    "AND COALESCE(existing.status,'scheduled') IN ('scheduled','generating','generated','done')",
+    """AND (lower(COALESCE(existing.status,'scheduled')) IN
+      ('scheduled','retry','processing','generating','pending_reschedule','generated','done',
+       'approved','published','completed','success','succeeded')
+      OR EXISTS (SELECT 1 FROM public.post_requests r WHERE r.id=existing.request_id AND r.deleted_at IS NULL))""",
+).replace(
+    "|| 'Contrainte de planning IA : génération prévue automatiquement à J+'\n"
+    "      || base.ai_offset_days::text\n"
+    "      || ' vers '\n"
+    "      || base.ai_hour::text\n"
+    "      || 'h.'",
+    "|| 'Génération immédiate du brouillon.'",
+)
+
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 _TRUE = {"true", "t", "1", "yes", "on", "oui"}
 _FALSE = {"false", "f", "0", "no", "off", "non"}

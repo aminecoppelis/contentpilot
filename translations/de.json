@@ -1,4 +1,8 @@
 {
+  "sd.a.generate_now": "Beitrag jetzt erstellen",
+  "sd.a.generate_selection_now": "Auswahl jetzt erstellen",
+  "js.strat.generate_now_queued": "{count} Aufträge in die Warteschlange gestellt. Die Entwürfe erscheinen im Bereich Beiträge.",
+  "js.strat.generate_now_unavailable": "Keine der ausgewählten Aktionen kann jetzt generiert werden. Prüfe, ob bereits ein Beitrag vorhanden ist oder gerade erstellt wird.",
   "net.facebook_pages.title": "Facebook-Seiten auswählen",
   "net.facebook_pages.hint": "Wähle die Seiten aus, die du mit diesem Arbeitsbereich verbinden möchtest.",
   "net.facebook_pages.required": "Wähle mindestens eine Seite aus.",

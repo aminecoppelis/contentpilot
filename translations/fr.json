@@ -1,4 +1,8 @@
 {
+  "sd.a.generate_now": "Générer le post maintenant",
+  "sd.a.generate_selection_now": "Générer la sélection maintenant",
+  "js.strat.generate_now_queued": "{count} génération(s) mise(s) en file. Les brouillons apparaîtront dans l’onglet Posts.",
+  "js.strat.generate_now_unavailable": "Aucune action sélectionnée ne peut être générée maintenant. Vérifiez si un post existe déjà ou si la génération est en cours.",
   "net.facebook_pages.title": "Choisir les Pages Facebook",
   "net.facebook_pages.hint": "Sélectionnez les Pages à connecter à cet espace de travail.",
   "net.facebook_pages.required": "Sélectionnez au moins une Page.",
