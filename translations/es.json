@@ -1,4 +1,11 @@
 {
+  "net.facebook_pages.title": "Elegir páginas de Facebook",
+  "net.facebook_pages.hint": "Selecciona las páginas que quieres conectar a este espacio de trabajo.",
+  "net.facebook_pages.required": "Selecciona al menos una página.",
+  "net.facebook_pages.error": "No se pudo guardar la selección. Inténtalo de nuevo.",
+  "net.facebook_pages.expired": "La selección ha caducado. Vuelve a conectar Facebook.",
+  "net.facebook_pages.save": "Conectar las páginas seleccionadas",
+  "net.facebook_pages.empty": "No hay páginas autorizadas disponibles. Comprueba tus permisos en Facebook y vuelve a conectarte.",
   "net.buffer_modal.step_key": "Buscar tus canales",
   "net.buffer_modal.step_key_hint": "Pega aquí la clave que has copiado y selecciona Buscar mis canales.",
   "net.buffer_modal.step_channel": "Elegir y conectar un canal",

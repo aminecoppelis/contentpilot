@@ -1,4 +1,11 @@
 {
+  "net.facebook_pages.title": "Scegli le Pagine Facebook",
+  "net.facebook_pages.hint": "Seleziona le Pagine da collegare a questo spazio di lavoro.",
+  "net.facebook_pages.required": "Seleziona almeno una Pagina.",
+  "net.facebook_pages.error": "Impossibile salvare la selezione. Riprova.",
+  "net.facebook_pages.expired": "La selezione è scaduta. Ricollega Facebook.",
+  "net.facebook_pages.save": "Collega le Pagine selezionate",
+  "net.facebook_pages.empty": "Non sono disponibili Pagine autorizzate. Verifica gli accessi alle Pagine su Facebook e riprova la connessione.",
   "net.buffer_modal.step_key": "Trova i tuoi canali",
   "net.buffer_modal.step_key_hint": "Incolla qui la chiave copiata, poi seleziona Trova i miei canali.",
   "net.buffer_modal.step_channel": "Scegli e collega un canale",

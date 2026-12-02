@@ -133,7 +133,7 @@ def _decorate_network_rows(rows, timezone_name: str, now=None) -> list[dict]:
 async def get_networks(request: Request, user=Depends(require_auth),
                         connected: str | None = None, oauth_error: str | None = None,
                         oauth_provider: str | None = None, oauth_stage: str | None = None,
-                        oauth_warning: str | None = None, page: int = 1):
+                        oauth_warning: str | None = None, candidates: str | None = None, page: int = 1):
     """Port fidèle de "HTML - Mes réseaux" (libellés de provider, états de jeton,
     cibles de partage, notice OAuth)."""
     from datetime import datetime, timezone
@@ -141,6 +141,8 @@ async def get_networks(request: Request, user=Depends(require_auth),
     use_grid = bool(get_settings().syncfusion_license_key.strip())
     page = 1 if use_grid else max(1, int(page or 1))
     pool = get_pool()
+    facebook_pages = []
+    selecting_facebook = oauth_provider == "facebook" and candidates is not None
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             _network_access_list_sql() + " ORDER BY a.updated_at DESC NULLS LAST, a.id DESC LIMIT $2 OFFSET $3",
@@ -150,6 +152,18 @@ async def get_networks(request: Request, user=Depends(require_auth),
             "SELECT count(*)::int FROM (" + _network_access_list_sql() + ") network_access",
             user.active_workspace_id,
         )
+        if selecting_facebook:
+            facebook_pages = await conn.fetch(
+                """
+                SELECT DISTINCT ON (external_account_id) external_account_id, display_name
+                FROM public.app_social_oauth_candidates
+                WHERE workspace_id=$1::uuid AND user_id=$2::uuid AND provider='facebook'
+                  AND created_at > now() - interval '10 minutes'
+                  AND (token_expires_at IS NULL OR token_expires_at > now())
+                ORDER BY external_account_id, created_at DESC
+                """,
+                user.active_workspace_id, user.id,
+            )
 
     accounts = _decorate_network_rows(rows, user.timezone)
 
@@ -177,6 +191,7 @@ async def get_networks(request: Request, user=Depends(require_auth),
         "has_more": False, "next_cursor_at": "", "next_cursor_id": "",
         "pagination": page_meta(page=page, page_size=10, total=total, path="/app/networks"),
         "notice": notice, "notice_type": notice_type,
+        "facebook_pages": facebook_pages, "selecting_facebook": selecting_facebook,
     })
 
 
@@ -380,9 +395,21 @@ async def _handle_oauth_callback(
     if provider == "facebook":
         try:
             pages_response = await meta_client.list_facebook_pages(access_token)
-            pages = pages_response.get("data", []) if isinstance(pages_response, dict) else []
+            if not isinstance(pages_response, dict) or pages_response.get("error"):
+                return fail("Impossible de lire les Pages autorisées dans Facebook.", "pages_lookup")
+            raw_pages = pages_response.get("data")
+            pages = [
+                page for page in raw_pages if isinstance(page, dict) and page.get("id") and page.get("access_token")
+            ] if isinstance(raw_pages, list) else []
             async with pool.acquire() as conn:
                 async with conn.transaction():
+                    selection_key = f"facebook-selection:{state_row['workspace_id']}:{state_row['user_id']}"
+                    await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1::text))", selection_key)
+                    await conn.execute(
+                        """DELETE FROM public.app_social_oauth_candidates
+                        WHERE workspace_id=$1::uuid AND user_id=$2::uuid AND provider='facebook'""",
+                        state_row["workspace_id"], state_row["user_id"],
+                    )
                     if pages:
                         await conn.executemany(
                             """
@@ -393,9 +420,9 @@ async def _handle_oauth_callback(
                             """,
                             [(
                                 state_row["user_id"], state_row["workspace_id"], p.get("name", ""),
-                                p.get("id", ""), encrypt_token(p.get("access_token", access_token)),
+                                p["id"], encrypt_token(p["access_token"]),
                                 expires_at, json.dumps({"connection_provider": "meta_facebook"}),
-                            ) for p in pages if p.get("id")],
+                            ) for p in pages],
                         )
                     await conn.execute(
                         "DELETE FROM public.app_social_oauth_states WHERE state_hash=$1::text",
@@ -1125,7 +1152,9 @@ async def get_networks_list_page(request: Request, limit: int = 20, cursor_at: s
 @router.post("/networks/facebook/select/save")
 async def post_facebook_select_save(payload: dict = Body(...), user=Depends(require_auth)):
     """Enregistre les Pages Facebook choisies et crée leur lien workspace local."""
-    page_ids = [str(p).strip() for p in (payload.get("page_ids") or []) if str(p).strip()]
+    values = payload.get("page_ids")
+    page_ids = sorted({str(p).strip() for p in values if isinstance(p, (str, int)) and str(p).strip()}) \
+        if isinstance(values, list) else []
     if not page_ids:
         return JSONResponse({"success": False, "error": "VALIDATION_ERROR",
                              "message": "Sélectionne au moins une Page."}, status_code=422)
@@ -1134,14 +1163,18 @@ async def post_facebook_select_save(payload: dict = Body(...), user=Depends(requ
     saved: list[dict] = []
     async with pool.acquire() as conn:
       async with conn.transaction():
+        selection_key = f"facebook-selection:{user.active_workspace_id}:{user.id}"
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1::text))", selection_key)
         candidates = await conn.fetch(
             """
             SELECT * FROM public.app_social_oauth_candidates
-            WHERE workspace_id=$1::uuid AND provider='facebook'
+            WHERE workspace_id=$1::uuid AND provider='facebook' AND user_id=$3::uuid
               AND external_account_id = ANY($2::text[])
+              AND created_at > now() - interval '10 minutes'
+              AND (token_expires_at IS NULL OR token_expires_at > now())
             ORDER BY created_at DESC
             """,
-            user.active_workspace_id, page_ids,
+            user.active_workspace_id, page_ids, user.id,
         )
         by_external: dict[str, object] = {}
         for candidate in candidates:
@@ -1203,8 +1236,9 @@ async def post_facebook_select_save(payload: dict = Body(...), user=Depends(requ
             saved.append(dict(row))
 
         await conn.execute(
-            "DELETE FROM public.app_social_oauth_candidates WHERE workspace_id=$1::uuid AND provider='facebook'",
-            user.active_workspace_id,
+            """DELETE FROM public.app_social_oauth_candidates
+            WHERE workspace_id=$1::uuid AND user_id=$2::uuid AND provider='facebook'""",
+            user.active_workspace_id, user.id,
         )
 
     return JSONResponse({"success": True, "data": {"connected": len(saved), "accounts": saved}})

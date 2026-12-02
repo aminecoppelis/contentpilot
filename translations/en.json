@@ -1,4 +1,11 @@
 {
+  "net.facebook_pages.title": "Choose Facebook Pages",
+  "net.facebook_pages.hint": "Select the Pages to connect to this workspace.",
+  "net.facebook_pages.required": "Select at least one Page.",
+  "net.facebook_pages.error": "Could not save your selection. Try again.",
+  "net.facebook_pages.expired": "This selection has expired. Start the Facebook connection again.",
+  "net.facebook_pages.save": "Connect selected Pages",
+  "net.facebook_pages.empty": "No authorized Pages are available. Check your Page access in Facebook, then reconnect.",
   "prospecting.date_added": "Date added",
   "prospecting.date_found": "Date discovered",
   "prospecting.campaign_sections": "Campaign sections",

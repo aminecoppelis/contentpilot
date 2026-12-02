@@ -1,4 +1,11 @@
 {
+  "net.facebook_pages.title": "اختيار صفحات فيسبوك",
+  "net.facebook_pages.hint": "اختر الصفحات التي تريد ربطها بمساحة العمل هذه.",
+  "net.facebook_pages.required": "اختر صفحة واحدة على الأقل.",
+  "net.facebook_pages.error": "تعذر حفظ الاختيار. حاول مرة أخرى.",
+  "net.facebook_pages.expired": "انتهت صلاحية الاختيار. أعد ربط فيسبوك.",
+  "net.facebook_pages.save": "ربط الصفحات المختارة",
+  "net.facebook_pages.empty": "لا تتوفر صفحات مصرّح بها. تحقّق من أذونات الوصول إلى الصفحات في فيسبوك ثم أعد الربط.",
   "net.buffer_modal.step_key": "العثور على القنوات",
   "net.buffer_modal.step_key_hint": "ألصق المفتاح الذي نسخته هنا، ثم اضغط على «اعثر على قنواتي».",
   "net.buffer_modal.step_channel": "اختيار قناة وربطها",

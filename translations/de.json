@@ -1,4 +1,11 @@
 {
+  "net.facebook_pages.title": "Facebook-Seiten auswählen",
+  "net.facebook_pages.hint": "Wähle die Seiten aus, die du mit diesem Arbeitsbereich verbinden möchtest.",
+  "net.facebook_pages.required": "Wähle mindestens eine Seite aus.",
+  "net.facebook_pages.error": "Die Auswahl konnte nicht gespeichert werden. Versuche es erneut.",
+  "net.facebook_pages.expired": "Diese Auswahl ist abgelaufen. Starte die Facebook-Verbindung erneut.",
+  "net.facebook_pages.save": "Ausgewählte Seiten verbinden",
+  "net.facebook_pages.empty": "Es sind keine autorisierten Seiten verfügbar. Prüfe deinen Seitenzugriff in Facebook und verbinde das Konto erneut.",
   "net.buffer_modal.step_key": "Kanäle finden",
   "net.buffer_modal.step_key_hint": "Füge den kopierten Schlüssel hier ein und klicke auf Meine Kanäle suchen.",
   "net.buffer_modal.step_channel": "Kanal auswählen und verbinden",

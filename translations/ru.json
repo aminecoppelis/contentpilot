@@ -1,4 +1,11 @@
 {
+  "net.facebook_pages.title": "Выберите страницы Facebook",
+  "net.facebook_pages.hint": "Выберите страницы для подключения к этому рабочему пространству.",
+  "net.facebook_pages.required": "Выберите хотя бы одну страницу.",
+  "net.facebook_pages.error": "Не удалось сохранить выбор. Попробуйте ещё раз.",
+  "net.facebook_pages.expired": "Срок действия выбора истёк. Подключите Facebook заново.",
+  "net.facebook_pages.save": "Подключить выбранные страницы",
+  "net.facebook_pages.empty": "Нет доступных страниц с разрешённым доступом. Проверьте права на страницы в Facebook и повторите подключение.",
   "net.buffer_modal.step_key": "Найти каналы",
   "net.buffer_modal.step_key_hint": "Вставьте скопированный ключ и нажмите «Найти мои каналы».",
   "net.buffer_modal.step_channel": "Выбрать и подключить канал",

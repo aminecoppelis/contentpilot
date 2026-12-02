@@ -12,6 +12,8 @@
 .channelCardDisabled,.channelCardDisabled:hover{position:relative;cursor:not-allowed;transform:none;border-color:#e5e7eb;background:#f5f6f8;color:#8a94a4;box-shadow:none;filter:grayscale(1);opacity:.68}.channelCardDisabled .channelIcon{background:#eef0f3;border-color:#dfe3e8}.channelCardDisabled small{color:#9099a7}.channelCardDisabled em{display:inline-flex;margin-top:6px;padding:2px 6px;border-radius:999px;background:#e5e7eb;color:#687386;font-size:9px;font-style:normal;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
 .channelCard b{display:block;font-size:14px}
 .channelCard small{display:block;color:var(--muted);font-size:12px;margin-top:3px;line-height:1.4}
+.facebookPageOption{display:flex;align-items:center;gap:8px;margin-block:8px}
+#facebookPagesForm fieldset{margin-block:0 12px}
 .channelIcon{width:40px;height:40px;flex:0 0 40px;border-radius:12px;display:inline-flex;align-items:center;
   justify-content:center;color:#fff}
 .facebookChannelIcon,.instagramChannelIcon,.bufferChannelIcon,.metaChannelIcon{background:#fff;border:1px solid #e2e8f0;box-shadow:inset 0 0 0 1px rgba(15,23,42,.02)}

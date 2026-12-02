@@ -558,7 +558,40 @@
     }
     new IntersectionObserver(function(entries){entries.forEach(function(entry){if(entry.isIntersecting)loadMore();});},{rootMargin:'240px'}).observe(sentinel);
   }
-  function initNetworksPage(){queueVisibleBufferQuotas(false);initNetworkInfiniteScroll();}
+  function initFacebookPages(){
+    var form=document.getElementById('facebookPagesForm');
+    if(!form)return;
+    var errorMessage=document.getElementById('facebookPagesError');
+    var submit=form.querySelector('button[type="submit"]');
+    function showError(text){
+      errorMessage.textContent=text;
+      errorMessage.hidden=false;
+    }
+    form.addEventListener('submit',async function(event){
+      event.preventDefault();
+      if(submit.disabled)return;
+      errorMessage.hidden=true;
+      var selected=new FormData(form).getAll('page_ids');
+      if(!selected.length){showError(form.dataset.required);return;}
+      submit.disabled=true;
+      try{
+        var response=await fetch(form.action,{method:'POST',credentials:'same-origin',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({page_ids:selected})});
+        var result=await response.json();
+        if(!response.ok||!result.success){
+          showError(response.status===409?form.dataset.expired:form.dataset.error);
+          return;
+        }
+        var query=new URLSearchParams({oauth_provider:'facebook',connected:String(result.data.connected)});
+        window.location.assign('/app/networks?'+query);
+      }catch(error){
+        showError(form.dataset.error);
+      }finally{
+        submit.disabled=false;
+      }
+    });
+  }
+  function initNetworksPage(){queueVisibleBufferQuotas(false);initNetworkInfiniteScroll();initFacebookPages();}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initNetworksPage);else initNetworksPage();
 
 })();

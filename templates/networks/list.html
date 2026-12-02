@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Mes réseaux · Post Generator{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=33-buffer-scroll">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/networks.css?v=34-facebook">{% endblock %}
 {% block content %}
 <section class="hero">
   <div>
@@ -13,22 +13,12 @@
   </div>
   <div class="channelConnectors">
     <a class="channelCard" href="/app/networks/youtube/connect"><span class="channelIcon" aria-hidden="true"><img src="/static/img/youtube.svg" alt="" width="30" height="24"></span><span><b>{{ t('yt.connect') }}</b><small>{{ t('yt.connect_hint') }}</small></span></a>
-    <details class="networkComingSoon"><summary>{{ t('js.connections.other') }}</summary><div class="networkComingSoonCards">
-    {% if auth_user.is_super_admin %}
-    <button type="button" class="channelCard channelCardDisabled" disabled aria-disabled="true">
-      <span class="channelIcon metaChannelIcon" aria-label="Meta">
-        <img src="/static/img/meta.svg" alt="" width="30" height="24" aria-hidden="true">
-      </span>
-      <span><b>{{ t('net.configure_meta') }}</b><small>{{ t('net.configure_meta_sub') }}</small><em>{{ t('net.coming_soon') }}</em></span>
-    </button>
-    {% endif %}
-    <button type="button" class="channelCard facebookCard channelCardDisabled" disabled aria-disabled="true">
+    <a class="channelCard facebookCard" href="/app/networks/facebook/connect">
       <span class="channelIcon facebookChannelIcon" aria-label="Facebook">
         <img src="/static/img/facebook.svg" alt="" width="30" height="30" aria-hidden="true">
       </span>
-      <span><b>{{ t('net.connect_facebook') }}</b><small>{{ t('net.connect_facebook_sub') }}</small><em>{{ t('net.coming_soon') }}</em></span>
-    </button>
-    </div></details>
+      <span><b>{{ t('net.connect_facebook') }}</b><small>{{ t('net.connect_facebook_sub') }}</small></span>
+    </a>
     <a class="channelCard instagramCard" href="/app/networks/instagram/connect">
       <span class="channelIcon instagramChannelIcon" aria-label="Instagram">
         <img src="/static/img/instagram.svg" alt="" width="30" height="30" aria-hidden="true">
@@ -44,7 +34,33 @@
   </div>
 </section>
 
+{% if auth_user.is_super_admin %}
+<a class="btn secondary tiny" href="/app/networks/meta/config">{{ t('net.configure_meta') }}</a>
+{% endif %}
 {% if notice %}<div class="notice {{ notice_type }}">{{ notice }}</div>{% endif %}
+{% if selecting_facebook %}
+<section class="notice" aria-labelledby="facebookPagesTitle">
+  <h2 id="facebookPagesTitle">{{ t('net.facebook_pages.title') }}</h2>
+  {% if facebook_pages %}
+  <form id="facebookPagesForm" action="/app/networks/facebook/select/save" method="post"
+        data-required="{{ t('net.facebook_pages.required') }}" data-error="{{ t('net.facebook_pages.error') }}"
+        data-expired="{{ t('net.facebook_pages.expired') }}">
+    <fieldset>
+      <legend>{{ t('net.facebook_pages.hint') }}</legend>
+      {% for page in facebook_pages %}
+      <label class="facebookPageOption"><input type="checkbox" name="page_ids" value="{{ page.external_account_id }}"> {{ page.display_name or page.external_account_id }}</label>
+      {% endfor %}
+    </fieldset>
+    <p id="facebookPagesError" role="alert" hidden></p>
+    <button class="btn btn-primary" type="submit">{{ t('net.facebook_pages.save') }}</button>
+    <a class="btn" href="/app/networks">{{ t('common.cancel') }}</a>
+  </form>
+  {% else %}
+  <p>{{ t('net.facebook_pages.empty') }}</p>
+  <a class="btn" href="/app/networks/facebook/connect?force_reconnect=1">{{ t('net.connect_facebook') }}</a>
+  {% endif %}
+</section>
+{% endif %}
 
 <div class="tableWrap">
   {% include "partials/grid_loading.html" %}<table data-syncfusion="true" data-grid-view="networks">
@@ -141,5 +157,5 @@
 {% endblock %}
 {% block scripts %}
 <script>window.__shareTargets = {{ share_targets | tojson }}; window.__networkPaging = {{ {"has_more":has_more,"cursor_at":next_cursor_at,"cursor_id":next_cursor_id}|tojson }};</script>
-<script src="/static/js/networks.js?v=26-buffer-flow"></script>
+<script src="/static/js/networks.js?v=27-facebook"></script>
 {% endblock %}

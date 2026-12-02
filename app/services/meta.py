@@ -115,7 +115,9 @@ async def exchange_instagram_long_lived(short_token: str) -> dict:
 
 async def list_facebook_pages(user_access_token: str) -> dict:
     async with await _client() as client:
-        resp = await client.get("/me/accounts", params={"access_token": user_access_token})
+        resp = await client.get("/me/accounts", params={
+            "fields": "id,name,access_token", "access_token": user_access_token,
+        })
         return resp.json()
 
 

@@ -1,4 +1,11 @@
 {
+  "net.facebook_pages.title": "Choisir les Pages Facebook",
+  "net.facebook_pages.hint": "Sélectionnez les Pages à connecter à cet espace de travail.",
+  "net.facebook_pages.required": "Sélectionnez au moins une Page.",
+  "net.facebook_pages.error": "Impossible d’enregistrer la sélection. Réessayez.",
+  "net.facebook_pages.expired": "Cette sélection a expiré. Relancez la connexion Facebook.",
+  "net.facebook_pages.save": "Connecter les Pages sélectionnées",
+  "net.facebook_pages.empty": "Aucune Page autorisée n’est disponible. Vérifiez vos accès aux Pages dans Facebook, puis relancez la connexion.",
   "prospecting.date_added": "Date d’ajout",
   "prospecting.date_found": "Date de découverte",
   "prospecting.campaign_sections": "Sections de la campagne",
