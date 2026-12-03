@@ -1,4 +1,5 @@
 """Server-side client for the Unipile LinkedIn messaging integration."""
+import logging
 import re
 from urllib.parse import quote, unquote, urlsplit
 
@@ -6,25 +7,40 @@ import httpx
 
 from app.config import get_settings
 
+logger = logging.getLogger(__name__)
+
 V2_ORIGIN = 'https://api.unipile.com'
 V2_ACCOUNT_ID = re.compile(r'acc_[A-Za-z0-9_-]{1,124}')
+MESSAGE_FIELDS = re.compile(r'\b(?:account_id|inbox_id|users_ids|attendees_ids|text|specifics|linkedin)\b')
+
 
 class UnipileError(Exception):
-    def __init__(self, status: int = 502, error_type: str | None = None):
+    def __init__(self, status: int = 502, error_type: str | None = None, *,
+                 request_id: str | None = None, mentioned_fields: tuple[str, ...] = ()):
         super().__init__(status)
         self.status = status
         self.error_type = error_type
+        self.request_id = request_id
+        self.mentioned_fields = mentioned_fields
 
     @classmethod
     def from_response(cls, response: httpx.Response):
         try:
             body = response.json()
         except ValueError:
-            body = None
-        error_type = body.get('type') if isinstance(body, dict) else None
+            return cls(response.status_code)
+        if not isinstance(body, dict):
+            return cls(response.status_code)
+        error_type = body.get('type')
         if not isinstance(error_type, str) or not re.fullmatch(r'(?:api|provider|errors)/[a-z_]{1,64}', error_type):
             error_type = None
-        return cls(response.status_code, error_type)
+        request_id = body.get('req_id')
+        if not isinstance(request_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', request_id):
+            request_id = None
+        detail = body.get('detail')
+        fields = MESSAGE_FIELDS.findall(detail[:4000]) if isinstance(detail, str) else ()
+        return cls(response.status_code, error_type, request_id=request_id,
+                   mentioned_fields=tuple(dict.fromkeys(fields)))
 
 
 def api_origin() -> str:
@@ -170,12 +186,22 @@ def linkedin_photo(profile: dict) -> str:
 
 
 async def send_message(account_id: str, provider_id: str, message: str) -> dict:
-    if uses_v2():
-        return await request('POST', f'{account_id}/inboxes/CLASSIC/chats/send',
-                             json={'users_ids': provider_id, 'text': message})
-    return await request('POST', 'chats', files={
-        'account_id': (None, account_id), 'attendees_ids': (None, provider_id), 'text': (None, message),
-    })
+    v2 = uses_v2()
+    try:
+        if v2:
+            return await request('POST', f'{account_id}/inboxes/CLASSIC/chats/send',
+                                 json={'users_ids': provider_id, 'text': message})
+        return await request('POST', 'chats', files={
+            'account_id': (None, account_id), 'attendees_ids': (None, provider_id), 'text': (None, message),
+        })
+    except UnipileError as exc:
+        if exc.status == 400:
+            logger.warning(
+                'Unipile LinkedIn message rejected (HTTP 400): version=%s type=%s req_id=%s fields=%s',
+                'v2' if v2 else 'v1', exc.error_type or '-', exc.request_id or '-',
+                ','.join(exc.mentioned_fields) or '-',
+            )
+        raise
 
 
 def linkedin_provider_id(profile: dict) -> str | None:

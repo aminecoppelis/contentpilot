@@ -133,9 +133,13 @@ def test_prospect_selection_can_be_ignored_restored_and_exported():
     assert "'=1+2,Poste,Entreprise,Paris,Tech,80" in report.text
 
 
-def test_linkedin_send_distinguishes_unipile_and_provider_rejections():
+def test_linkedin_send_distinguishes_unipile_and_provider_rejections(caplog):
     upstream = AsyncMock(side_effect=[
-        unipile.UnipileError.from_response(httpx.Response(400, json={'type': code, 'detail': 'private payload'}))
+        unipile.UnipileError.from_response(httpx.Response(400, json={
+            'type': code,
+            'detail': 'Invalid users_ids: private recipient',
+            'req_id': 'req_example',
+        }))
         for code in ('api/invalid_parameters', 'provider/invalid_parameters')
     ])
     with patch.object(unipile, 'get_profile', AsyncMock(return_value={'id': 'ACoExample'})), \
@@ -146,6 +150,9 @@ def test_linkedin_send_distinguishes_unipile_and_provider_rejections():
     assert second == ('failed', 'linkedin_invalid_parameters', 400)
     upstream.assert_awaited_with('POST', 'acc_example/inboxes/CLASSIC/chats/send',
                                  json={'users_ids': 'ACoExample', 'text': 'Bonjour'})
+    assert 'version=v2 type=api/invalid_parameters req_id=req_example fields=users_ids' in caplog.text
+    for private_value in ('private recipient', 'acc_example', 'ACoExample', 'Bonjour'):
+        assert private_value not in caplog.text
 
 
 def test_provider_id_is_not_used_as_a_public_profile_link():
