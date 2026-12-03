@@ -189,7 +189,7 @@ async def send_message(account_id: str, provider_id: str, message: str) -> dict:
     v2 = uses_v2()
     try:
         if v2:
-            return await request('POST', f'{account_id}/inboxes/CLASSIC/chats/send',
+            return await request('POST', f'{account_id}/inboxes/CLASSIC_PRIMARY/chats/send',
                                  json={'users_ids': provider_id, 'text': message})
         return await request('POST', 'chats', files={
             'account_id': (None, account_id), 'attendees_ids': (None, provider_id), 'text': (None, message),

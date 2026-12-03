@@ -148,7 +148,7 @@ def test_linkedin_send_distinguishes_unipile_and_provider_rejections(caplog):
         second = asyncio.run(prospecting.send_to_profile('acc_example', 'example', 'Bonjour'))
     assert first == ('failed', 'unipile_invalid_parameters', 400)
     assert second == ('failed', 'linkedin_invalid_parameters', 400)
-    upstream.assert_awaited_with('POST', 'acc_example/inboxes/CLASSIC/chats/send',
+    upstream.assert_awaited_with('POST', 'acc_example/inboxes/CLASSIC_PRIMARY/chats/send',
                                  json={'users_ids': 'ACoExample', 'text': 'Bonjour'})
     assert 'version=v2 type=api/invalid_parameters req_id=req_example fields=users_ids' in caplog.text
     for private_value in ('private recipient', 'acc_example', 'ACoExample', 'Bonjour'):
