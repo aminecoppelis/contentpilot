@@ -1,4 +1,5 @@
 {
+  "prospecting.outreach.message_text": "Message text",
   "sd.a.generate_now": "Generate post now",
   "sd.a.generate_selection_now": "Generate selected posts now",
   "js.strat.generate_now_queued": "{count} generation job(s) queued. Drafts will appear in the Posts tab.",

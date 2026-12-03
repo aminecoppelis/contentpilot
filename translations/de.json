@@ -1,4 +1,5 @@
 {
+  "prospecting.outreach.message_text": "Nachrichtentext",
   "sd.a.generate_now": "Beitrag jetzt erstellen",
   "sd.a.generate_selection_now": "Auswahl jetzt erstellen",
   "js.strat.generate_now_queued": "{count} Aufträge in die Warteschlange gestellt. Die Entwürfe erscheinen im Bereich Beiträge.",

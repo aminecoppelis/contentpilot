@@ -56,6 +56,40 @@ def test_outreach_webhook_checks_signature_and_deduplicates_replies():
     synchronize.assert_awaited_once_with(conn, 'acc_example', 'ACoExample')
 
 
+def test_outreach_tracking_displays_each_jobs_stored_message():
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    common = {'campaign_id': None, 'kind': 'message', 'sender': 'Compte LinkedIn',
+              'updated_at': datetime.now(timezone.utc), 'accepted_at': None, 'replied_at': None}
+    conn.fetch.return_value = [
+        {**common, 'id': uuid4(), 'display_name': 'Marie', 'status': 'sent',
+         'body': 'Bonjour Marie,\nVoici mon idée <en bref>.\n\nSignature'},
+        {**common, 'id': uuid4(), 'display_name': 'Paul', 'status': 'failed', 'body': 'Bonjour Paul',
+         'reason': 'unipile_invalid_parameters', 'upstream_status': 400},
+    ]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)):
+        response = client.get('/app/prospecting/outreach?lang=fr')
+
+    assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-store'
+    assert 'j.body' in conn.fetch.await_args.args[0]
+    assert 'Texte du message' in response.text
+    assert '<details class="prospectingOutreachMessage">' in response.text
+    assert 'Bonjour Marie,\nVoici mon idée &lt;en bref&gt;.\n\nSignature</p>' in response.text
+    assert '<div class="prospectingOutreachText" dir="auto">Bonjour Paul</div>' in response.text
+    assert 'Réessayer' in response.text
+
+
 def test_prospect_page_shows_detailed_profile_and_only_a_connection_can_send_a_message():
     campaign_id = uuid4()
     user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',

@@ -1,4 +1,5 @@
 {
+  "prospecting.outreach.message_text": "Текст сообщения",
   "sd.a.generate_now": "Создать пост сейчас",
   "sd.a.generate_selection_now": "Создать выбранные посты сейчас",
   "js.strat.generate_now_queued": "Задач в очереди: {count}. Черновики появятся на вкладке публикаций.",

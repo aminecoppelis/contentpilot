@@ -1,4 +1,5 @@
 {
+  "prospecting.outreach.message_text": "نص الرسالة",
   "sd.a.generate_now": "إنشاء المنشور الآن",
   "sd.a.generate_selection_now": "إنشاء المنشورات المختارة الآن",
   "js.strat.generate_now_queued": "عدد مهام الإنشاء في قائمة الانتظار: {count}. ستظهر المسودات في تبويب المنشورات.",

@@ -1,4 +1,5 @@
 {
+  "prospecting.outreach.message_text": "Testo del messaggio",
   "sd.a.generate_now": "Genera il post adesso",
   "sd.a.generate_selection_now": "Genera ora la selezione",
   "js.strat.generate_now_queued": "{count} generazioni in coda. Le bozze appariranno nella scheda Post.",

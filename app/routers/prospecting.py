@@ -1012,7 +1012,7 @@ async def outreach_page(request: Request, campaign_id: UUID | None = None, resul
                         page: int = Query(default=1, ge=1, le=1000000), user=Depends(require_admin)):
     async with get_pool().acquire() as conn:
         campaign = await owned_campaign(conn, user, campaign_id) if campaign_id else None
-        jobs = await conn.fetch('''SELECT j.id, j.campaign_id, j.kind, j.profile_slug, j.status, j.reason, j.upstream_status,
+        jobs = await conn.fetch('''SELECT j.id, j.campaign_id, j.kind, j.profile_slug, j.body, j.status, j.reason, j.upstream_status,
             j.created_at, j.updated_at, j.accepted_at, j.replied_at, c.display_name, a.display_name AS sender
             FROM public.linkedin_outreach_jobs j
             LEFT JOIN public.linkedin_prospecting_contacts c ON c.campaign_id=j.campaign_id AND c.profile_slug=j.profile_slug

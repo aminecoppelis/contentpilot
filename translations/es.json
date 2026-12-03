@@ -1,4 +1,5 @@
 {
+  "prospecting.outreach.message_text": "Texto del mensaje",
   "sd.a.generate_now": "Generar el post ahora",
   "sd.a.generate_selection_now": "Generar ahora la selección",
   "js.strat.generate_now_queued": "Se añadieron {count} tareas a la cola. Los borradores aparecerán en la pestaña Publicaciones.",

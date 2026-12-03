@@ -20,6 +20,9 @@
 .prospectingAvatar img { position: absolute; inset: 0; object-fit: cover; border-radius: inherit; }
 .prospectingHistory { list-style: none; padding: 0; margin-block-end: 0; }
 .prospectingHistory li { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; padding-block: .65rem; border-block-start: 1px solid var(--line); }
+.prospectingOutreachMessage summary { cursor: pointer; overflow-wrap: anywhere; }
+.prospectingOutreachMessage p { margin-block: .5rem 0; }
+.prospectingOutreachText { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prospectingPreview li { padding-block: .65rem; border-block-end: 1px solid var(--line); }
 .prospectingPreview p { margin-block: .35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .prospectingPreview ~ form { margin-block-start: 1rem; }

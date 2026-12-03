@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ t('prospecting.outreach.title') }}{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=9">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=10">{% endblock %}
 {% block content %}
 <div class="prospectingPage">
   {% set scope = '&campaign_id=' ~ campaign.id if campaign else '' %}
@@ -29,6 +29,7 @@
         <div data-grid-header hidden>
           <div data-grid-width="240">{{ t('prospecting.contact_profile') }}</div>
           <div data-grid-width="125">{{ t('prospecting.outreach.type') }}</div>
+          <div data-grid-no-sort data-grid-no-filter data-grid-width="300">{{ t('prospecting.outreach.message_text') }}</div>
           <div data-grid-width="180">{{ t('prospecting.outreach.changed') }}</div>
           <div data-grid-width="190">{{ t('common.status') }}</div>
           <div data-grid-action data-grid-width="195">{{ t('common.actions') }}</div>
@@ -38,6 +39,16 @@
           <div>
             <div data-grid-value="{{ job.display_name or job.profile_slug }}">{{ job.display_name or job.profile_slug }}{% if job.sender %}<small>{{ job.sender }}</small>{% endif %}</div>
             <div>{{ t('prospecting.outreach.' ~ job.kind) }}</div>
+            <div data-grid-value="{{ job.body or '' }}">
+              {% if job.body and (job.body|length > 140 or '\n' in job.body) %}
+              <details class="prospectingOutreachMessage">
+                <summary dir="auto">{{ job.body.split()|join(' ')|truncate(140, killwords=true, leeway=0) }}</summary>
+                <p class="prospectingOutreachText" dir="auto">{{ job.body }}</p>
+              </details>
+              {% elif job.body %}
+              <div class="prospectingOutreachText" dir="auto">{{ job.body }}</div>
+              {% else %}—{% endif %}
+            </div>
             <div data-grid-value="{{ job.updated_at.isoformat() }}"><time datetime="{{ job.updated_at.isoformat() }}">{{ job.updated_at.strftime('%Y-%m-%d %H:%M UTC') }}</time></div>
             <div data-grid-value="{{ t('prospecting.outreach.status.' ~ job.status) }}">
               {{ t('prospecting.outreach.status.' ~ job.status) }}
