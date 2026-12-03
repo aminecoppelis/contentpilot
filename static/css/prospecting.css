@@ -21,6 +21,8 @@
 .prospectingHistory { list-style: none; padding: 0; margin-block-end: 0; }
 .prospectingHistory li { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; padding-block: .65rem; border-block-start: 1px solid var(--line); }
 .prospectingOutreachMessage summary { cursor: pointer; overflow-wrap: anywhere; }
+.prospectingOutreachMessage[open] .prospectingOutreachPreview,
+.prospectingOutreachMessage:not([open]) .prospectingOutreachClose { display: none; }
 .prospectingOutreachMessage p { margin-block: .5rem 0; }
 .prospectingOutreachText { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prospectingPreview li { padding-block: .65rem; border-block-end: 1px solid var(--line); }

@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ t('prospecting.outreach.title') }}{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=10">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=11">{% endblock %}
 {% block content %}
 <div class="prospectingPage">
   {% set scope = '&campaign_id=' ~ campaign.id if campaign else '' %}
@@ -42,7 +42,10 @@
             <div data-grid-value="{{ job.body or '' }}">
               {% if job.body and (job.body|length > 140 or '\n' in job.body) %}
               <details class="prospectingOutreachMessage">
-                <summary dir="auto">{{ job.body.split()|join(' ')|truncate(140, killwords=true, leeway=0) }}</summary>
+                <summary>
+                  <span class="prospectingOutreachPreview" dir="auto">{{ job.body.split()|join(' ')|truncate(140, killwords=true, leeway=0) }}</span>
+                  <span class="prospectingOutreachClose">{{ t('common.close') }}</span>
+                </summary>
                 <p class="prospectingOutreachText" dir="auto">{{ job.body }}</p>
               </details>
               {% elif job.body %}
