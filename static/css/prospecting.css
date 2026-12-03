@@ -1,5 +1,5 @@
 .prospectingCard { padding: 1.25rem; margin-block: 1rem; max-width: 56rem; }
-.prospectingCard h2 { margin-block-start: 0; }
+.prospectingCard h1, .prospectingCard h2 { margin-block-start: 0; }
 .prospectingActions { display: flex; flex-wrap: wrap; gap: .75rem; }
 .prospectingSections { display: flex; flex-wrap: wrap; gap: .5rem; }
 .prospectingSections a[aria-current="page"] { color: var(--brand); background: var(--brand-tint); border-color: var(--brand); }
@@ -7,12 +7,21 @@
 .prospectingForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
 .prospectingForm input[type=text], .prospectingForm textarea { width: 100%; }
 .prospectingForm button { justify-self: start; margin-block-start: .5rem; }
+.prospectingOptions { margin-block: .75rem; }
+.prospectingOptions summary { cursor: pointer; color: var(--brand); }
+.prospectingOptions[open] > summary { margin-block-end: .65rem; }
+.prospectingSearch { max-width: 38rem; margin-block: 1rem; }
 .prospectingCampaigns { padding: 1.25rem; margin-block: 1rem; }
 [data-prospecting-dashboard] > .prospectingActions { align-items: center; justify-content: space-between; }
 .prospectingCampaigns [data-meter] { display: block; width: 100%; }
 .app-content-wrapper:has(.prospectingPage) { max-width: none; }
 .prospectingPage--detail .prospectingCard { max-width: none; }
 .prospectingHook textarea { display: block; box-sizing: border-box; min-height: 4.5rem; resize: vertical; }
+.prospectingMessageEditor { display: flex; align-items: flex-start; gap: .45rem; }
+.prospectingMessageEditor textarea { flex: 1; min-width: 0; }
+.prospectingMessageEditor .prospectingSuggestionIcon { display: grid; place-items: center; flex: 0 0 2.25rem; min-height: 2.25rem; padding: 0; margin: 0; }
+.prospectingSuggestionIcon[aria-busy=true] { cursor: progress; }
+.prospectingSuggestionIcon[aria-busy=true] svg { opacity: .45; }
 .prospectingRowActions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .prospectingRowActions button { margin: 0; white-space: normal; }
 .prospectingProfile { display: flex; align-items: flex-start; gap: .65rem; }
@@ -20,6 +29,22 @@
 .prospectingAvatar img { position: absolute; inset: 0; object-fit: cover; border-radius: inherit; }
 .prospectingHistory { list-style: none; padding: 0; margin-block-end: 0; }
 .prospectingHistory li { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; padding-block: .65rem; border-block-start: 1px solid var(--line); }
+.prospectingTimeline { list-style: none; margin-block: 0 1.25rem; padding: 0; max-height: 25rem; overflow-y: auto; }
+.prospectingTimelineEntry { padding: .75rem; border-block-start: 1px solid var(--line); }
+.prospectingTimelineEntry p { margin-block: .45rem 0; }
+.prospectingTimelineMeta { display: flex; flex-wrap: wrap; gap: .35rem .7rem; align-items: baseline; }
+.prospectingTimelineMeta time { margin-inline-start: auto; font-size: .85em; }
+.prospectingConversationHeader { margin-block: 1rem; }
+.prospectingConversationHeader h1 { margin-block: .45rem .25rem; }
+.prospectingConversationHeader p { margin-block: 0; color: var(--muted); }
+.prospectingConversation { display: grid; align-items: start; gap: 1rem; }
+.prospectingConversation > .prospectingCard { margin: 0; min-width: 0; }
+@media (min-width: 1100px) {
+  .prospectingConversation--compose { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@media (max-width: 1099px) {
+  .prospectingConversation--compose .prospectingTimeline { max-height: 14rem; }
+}
 .prospectingOutreachMessage summary { cursor: pointer; overflow-wrap: anywhere; }
 .prospectingOutreachMessage[open] .prospectingOutreachPreview,
 .prospectingOutreachMessage:not([open]) .prospectingOutreachClose { display: none; }
@@ -31,6 +56,9 @@
 .prospectingForm [hidden] { display: none; }
 .prospectingSelection { align-items: center; gap: .5rem; }
 .prospectingSelection button { margin: 0; }
+.prospectingBulk { padding: .75rem; margin-block: .25rem .5rem; border: 1px solid var(--line); border-radius: .75rem; }
+.prospectingBulk .prospectingActions button { margin-block-start: 0; }
+.prospectingOutreachTabs { margin-block: 1rem; }
 .prospectingPage [data-grid-rows] > div { padding: .75rem; border-block-end: 1px solid var(--line); }
 .prospectingPage [data-grid-rows] > div > div:empty { display: none; }
 .prospectScore { display: inline-block; margin-block-end: .25rem; padding: .2rem .55rem; border-radius: 1rem; }

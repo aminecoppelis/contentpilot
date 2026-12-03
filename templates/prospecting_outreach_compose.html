@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% from 'partials/prospecting_message_controls.html' import suggestion_icon with context %}
+{% set composing_invitation = job.kind == 'invitation' %}
+{% set title = t('prospecting.outreach.history' if not job.can_follow_up else ('prospecting.outreach.write_message' if composing_invitation else 'prospecting.outreach.reply')) %}
+{% block title %}{{ title }}{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=13">{% endblock %}
+{% block content %}
+<div class="prospectingPage">
+  <header class="prospectingConversationHeader">
+    <a href="{{ back_url }}">{{ t('prospecting.outreach.title') }}</a>
+    <h1>{{ job.display_name or job.profile_slug }}</h1>
+    {% if job.sender %}<p>{{ job.sender }}</p>{% endif %}
+  </header>
+  {% if result == 'outreach_unchanged' %}<p role="status">{{ t('prospecting.result.outreach_unchanged') }}</p>{% endif %}
+  <div class="prospectingConversation{% if job.can_follow_up %} prospectingConversation--compose{% endif %}">
+    <section class="card prospectingCard" aria-labelledby="outreach-history-title">
+      <h2 id="outreach-history-title">{{ t('prospecting.outreach.history') }}</h2>
+      {% include 'partials/prospecting_timeline.html' %}
+    </section>
+    {% if job.can_follow_up %}
+    <section class="card prospectingCard" aria-labelledby="outreach-compose-title">
+      <h2 id="outreach-compose-title">{{ title }}</h2>
+      {% if result == 'message_required' %}<p role="alert">{{ t('prospecting.result.message_required') }}</p>{% endif %}
+      <form method="post" class="prospectingForm">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="submission_id" value="{{ submission_id }}">
+        <label for="outreach-message">{{ t('prospecting.outreach.message_text') }}</label>
+        <div class="prospectingMessageEditor" data-message-editor>
+          <textarea id="outreach-message" name="message" rows="7" maxlength="3000" required dir="auto">{{ draft }}</textarea>
+          {{ suggestion_icon('/app/prospecting/outreach/' ~ job.id ~ '/suggestion', t('prospecting.outreach.suggest_message' if composing_invitation else 'prospecting.outreach.suggest_reply')) }}
+        </div>
+        <button type="submit" class="btn btn-primary">{{ t('prospecting.outreach.review_message') }}</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

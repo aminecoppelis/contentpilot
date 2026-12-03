@@ -1,18 +1,21 @@
 <section class="card prospectingCampaigns" aria-labelledby="prospecting-campaigns" data-prospecting-dashboard>
   <div class="prospectingActions">
     <h2 id="prospecting-campaigns">{{ t('prospecting.campaigns') }}</h2>
-    <a class="btn btn-primary" href="/app/prospecting/campaigns/new">{{ t('prospecting.new_campaign') }}</a>
+    <div class="prospectingActions">
+      <a class="btn secondary" href="/app/prospecting/outreach?tab=todo">{{ t('prospecting.outreach.todo') }}</a>
+      <a class="btn btn-primary" href="/app/prospecting/campaigns/new">{{ t('prospecting.new_campaign') }}</a>
+    </div>
   </div>
   {% if campaigns %}
   <div class="tableWrap">
     {% include 'partials/grid_loading.html' %}
     <div data-syncfusion-source data-grid-view="prospecting_campaigns">
       <div data-grid-header hidden>
-        <div data-grid-width="230">{{ t('prospecting.campaign_name') }}</div>
-        <div data-grid-width="145">{{ t('common.status') }}</div>
-        <div data-grid-width="130">{{ t('prospecting.progress') }}</div>
+        <div data-grid-width="210">{{ t('prospecting.campaign_name') }}</div>
+        <div data-grid-width="135">{{ t('common.status') }}</div>
+        <div data-grid-width="100">{{ t('prospecting.progress') }}</div>
         {% for key in ['found', 'qualified', 'added', 'invitation.invited', 'invitation.connected', 'status.sent', 'status.failed', 'status.unknown', 'outreach.replies'] %}
-        <div data-grid-type="number" data-grid-width="112">{{ t('prospecting.' ~ key) }}</div>
+        <div data-grid-type="number" data-grid-width="101" {% if key in ['invitation.invited','invitation.connected','status.failed','status.unknown'] %}data-grid-hidden{% endif %}>{{ t('prospecting.' ~ key) }}</div>
         {% endfor %}
         <div data-grid-action data-grid-width="130">{{ t('common.actions') }}</div>
       </div>

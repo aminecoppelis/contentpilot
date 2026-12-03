@@ -1,20 +1,29 @@
 {% extends 'base.html' %}
 {% block title %}{{ t('prospecting.outreach.title') }}{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=11">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=13">{% endblock %}
 {% block content %}
 <div class="prospectingPage">
   {% set scope = '&campaign_id=' ~ campaign.id if campaign else '' %}
+  {% set tracking_url = '/app/prospecting/outreach?tab=' ~ tab ~ scope %}
   <section class="card prospectingCampaigns">
     <h1>{{ t('prospecting.outreach.title') }}{% if campaign %} · {{ campaign.name }}{% endif %}</h1>
     <div class="prospectingActions">
       <a class="btn" href="{{ '/app/prospecting/campaigns/' ~ campaign.id ~ '?section=contacts' if campaign else '/app/prospecting' }}">{{ t('prospecting.back') }}</a>
       <a class="btn" href="/app/prospecting/settings">{{ t('prospecting.outreach.settings') }}</a>
-      <a class="btn" href="/app/prospecting/outreach?page={{ page }}{{ scope }}">{{ t('prospecting.refresh') }}</a>
+      <a class="btn" href="{{ tracking_url }}&page={{ page }}">{{ t('prospecting.refresh') }}</a>
     </div>
+    <nav class="prospectingSections prospectingOutreachTabs" aria-label="{{ t('prospecting.outreach.title') }}">
+      <a class="btn" href="/app/prospecting/outreach?tab=todo{{ scope }}" {% if tab == 'todo' %}aria-current="page"{% endif %}>
+        {{ t('prospecting.outreach.todo') }} <span class="prospectingSectionCount">{{ todo_count }}</span>
+      </a>
+      <a class="btn" href="/app/prospecting/outreach?tab=all{{ scope }}" {% if tab == 'all' %}aria-current="page"{% endif %}>{{ t('prospecting.outreach.all') }}</a>
+    </nav>
     {% if result in ['outreach_queued','already_submitted','outreach_quota_changed','outreach_updated','outreach_unchanged'] %}
       <p role="status">{{ t('prospecting.result.' ~ result) }}</p>
     {% endif %}
     {% if jobs %}
+    {% set active_jobs = jobs|selectattr('status','in',['queued','paused','sending'])|list %}
+    {% if active_jobs %}
     <p>{{ t('prospecting.outreach.schedule_note') }}</p>
     <form method="post" action="/app/prospecting/outreach/control" class="prospectingActions">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -23,6 +32,7 @@
       {% if jobs|selectattr('status','equalto','paused')|first %}<button class="btn" name="operation" value="resume">{{ t('prospecting.outreach.resume_all') }}</button>{% endif %}
       {% if jobs|selectattr('status','in',['queued','paused'])|first %}<button class="btn" name="operation" value="cancel" data-outreach-confirm="{{ t('prospecting.outreach.confirm_cancel') }}">{{ t('prospecting.outreach.cancel_all') }}</button>{% endif %}
     </form>
+    {% endif %}
     <div class="tableWrap">
       {% include 'partials/grid_loading.html' %}
       <div data-syncfusion-source data-grid-view="prospecting_outreach" data-grid-preferences="off">
@@ -30,14 +40,21 @@
           <div data-grid-width="240">{{ t('prospecting.contact_profile') }}</div>
           <div data-grid-width="125">{{ t('prospecting.outreach.type') }}</div>
           <div data-grid-no-sort data-grid-no-filter data-grid-width="300">{{ t('prospecting.outreach.message_text') }}</div>
-          <div data-grid-width="180">{{ t('prospecting.outreach.changed') }}</div>
+          <div data-grid-width="180">{{ t('prospecting.outreach.todo_since' if tab == 'todo' else 'prospecting.outreach.changed') }}</div>
           <div data-grid-width="190">{{ t('common.status') }}</div>
           <div data-grid-action data-grid-width="195">{{ t('common.actions') }}</div>
         </div>
         <div data-grid-rows>
           {% for job in jobs %}
+          {% set job_url = '/app/prospecting/outreach/' ~ job.id ~ '/compose' %}
+          {% set source_query = ('tab=todo' if tab == 'todo' else '') ~ ('&campaign_view=true' if campaign else '') %}
+          {% if source_query %}{% set job_url = job_url ~ '?' ~ source_query.lstrip('&') %}{% endif %}
+          {% set row_date = (job.replied_at or job.accepted_at) if tab == 'todo' else job.updated_at %}
           <div>
-            <div data-grid-value="{{ job.display_name or job.profile_slug }}">{{ job.display_name or job.profile_slug }}{% if job.sender %}<small>{{ job.sender }}</small>{% endif %}</div>
+            <div data-grid-value="{{ job.display_name or job.profile_slug }}">
+              <a href="{{ job_url }}">{{ job.display_name or job.profile_slug }}</a>
+              {% if job.sender %}<small>{{ job.sender }}</small>{% endif %}
+            </div>
             <div>{{ t('prospecting.outreach.' ~ job.kind) }}</div>
             <div data-grid-value="{{ job.body or '' }}">
               {% if job.body and (job.body|length > 140 or '\n' in job.body) %}
@@ -52,14 +69,27 @@
               <div class="prospectingOutreachText" dir="auto">{{ job.body }}</div>
               {% else %}—{% endif %}
             </div>
-            <div data-grid-value="{{ job.updated_at.isoformat() }}"><time datetime="{{ job.updated_at.isoformat() }}">{{ job.updated_at.strftime('%Y-%m-%d %H:%M UTC') }}</time></div>
-            <div data-grid-value="{{ t('prospecting.outreach.status.' ~ job.status) }}">
-              {{ t('prospecting.outreach.status.' ~ job.status) }}
-              {% if job.accepted_at %}<div>{{ t('prospecting.outreach.accepted') }}</div>{% endif %}
-              {% if job.replied_at %}<div>{{ t('prospecting.outreach.replied') }}</div>{% endif %}
+            <div data-grid-value="{{ row_date.isoformat() }}"><time datetime="{{ row_date.isoformat() }}">{{ row_date.strftime('%Y-%m-%d %H:%M UTC') }}</time></div>
+            {% set delivery_status = t('prospecting.outreach.status.' ~ job.status) %}
+            {% set follow_up_status = '' %}
+            {% if job.status == 'sent' %}
+              {% if job.kind == 'invitation' %}
+                {% set follow_up_status = t('prospecting.outreach.accepted' if job.accepted_at else 'prospecting.outreach.waiting_for_acceptance') %}
+              {% else %}
+                {% set follow_up_status = t('prospecting.outreach.read' if job.read_at else 'prospecting.outreach.read_unconfirmed') %}
+              {% endif %}
+            {% endif %}
+            {% set replied = t('prospecting.outreach.replied') if job.replied_at else '' %}
+            <div data-grid-value="{{ (delivery_status ~ ' ' ~ follow_up_status ~ ' ' ~ replied)|trim }}">
+              {{ delivery_status }}
+              {% if follow_up_status %}<div>{{ follow_up_status }}</div>{% endif %}
+              {% if replied %}<div>{{ replied }}</div>{% endif %}
               {% if job.reason %}<small>{{ t('prospecting.delivery_reason.' ~ job.reason) }}{% if job.upstream_status %} (HTTP {{ job.upstream_status }}){% endif %}</small>{% endif %}
             </div>
             <div>
+              {% if job.status == 'sent' and job.can_follow_up %}
+              <a class="btn {{ 'btn-primary' if tab == 'todo' else 'secondary' }} tiny" href="{{ job_url }}">{{ t('prospecting.outreach.write_message' if job.kind == 'invitation' else 'prospecting.outreach.reply') }}</a>
+              {% endif %}
               {% if job.status in ['queued','paused','failed'] %}
               <form method="post" action="/app/prospecting/outreach/control" class="prospectingActions">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -76,11 +106,11 @@
         </div>
       </div>
     </div>
-    {% else %}<p>{{ t('prospecting.outreach.empty') }}</p>{% endif %}
+    {% else %}<p>{{ t('prospecting.outreach.todo_empty' if tab == 'todo' else 'prospecting.outreach.empty') }}</p>{% endif %}
     {% if page > 1 or has_next %}
     <nav class="prospectingActions" aria-label="{{ t('prospecting.outreach.title') }}">
-      {% if page > 1 %}<a class="btn" href="/app/prospecting/outreach?page={{ page - 1 }}{{ scope }}">{{ t('prospecting.previous_page') }}</a>{% endif %}
-      {% if has_next %}<a class="btn" href="/app/prospecting/outreach?page={{ page + 1 }}{{ scope }}">{{ t('prospecting.next_page') }}</a>{% endif %}
+      {% if page > 1 %}<a class="btn" href="{{ tracking_url }}&page={{ page - 1 }}">{{ t('prospecting.previous_page') }}</a>{% endif %}
+      {% if has_next %}<a class="btn" href="{{ tracking_url }}&page={{ page + 1 }}">{{ t('prospecting.next_page') }}</a>{% endif %}
     </nav>
     {% endif %}
   </section>

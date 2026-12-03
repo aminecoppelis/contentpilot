@@ -27,7 +27,8 @@ async def quota_for(conn, account_id, kind):
     return {'limit': limit, 'remaining': max(0, limit - used - waiting), 'timezone': config['timezone']}
 
 
-async def enqueue(user, account_id, campaign_id, kind, approval, messages, *, spread):
+async def enqueue(user, account_id, campaign_id, kind, approval, messages, *, spread,
+                  chat_id=None, provider_id=None):
     async with get_pool().acquire() as conn, conn.transaction():
         linked = await conn.fetchval('''SELECT unipile_account_id FROM public.linkedin_prospecting_accounts
             WHERE unipile_account_id=$1 AND user_id=$2::uuid AND workspace_id=$3::uuid FOR UPDATE''',
@@ -39,12 +40,15 @@ async def enqueue(user, account_id, campaign_id, kind, approval, messages, *, sp
             return None
         queued = 0
         for slug, body in messages.items():
-            fingerprint = sha256(body.encode()).hexdigest() if kind == 'message' else ''
+            content = f'{chat_id}\0{approval}\0{body}' if chat_id else body
+            fingerprint = sha256(content.encode()).hexdigest() if kind == 'message' else ''
             job_id = await conn.fetchval('''INSERT INTO public.linkedin_outreach_jobs
-                (user_id,workspace_id,campaign_id,account_id,kind,profile_slug,body,content_key,approval_key,created_at)
-                VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,clock_timestamp())
+                (user_id,workspace_id,campaign_id,account_id,kind,profile_slug,body,content_key,approval_key,
+                 chat_id,provider_id,created_at)
+                VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp())
                 ON CONFLICT DO NOTHING RETURNING id''',
-                user.id, user.active_workspace_id, campaign_id, account_id, kind, slug, body, fingerprint, approval)
+                user.id, user.active_workspace_id, campaign_id, account_id, kind, slug, body, fingerprint,
+                approval, chat_id, provider_id)
             queued += job_id is not None
     return queued
 
@@ -75,6 +79,39 @@ async def apply_events(conn, account_id, provider_id):
     UPDATE public.linkedin_outreach_jobs j SET replied_at=least(j.replied_at,r.occurred_at)
     FROM first_reply r WHERE j.id=r.job_id AND (j.replied_at IS NULL OR r.occurred_at < j.replied_at)''',
         account_id, provider_id)
+    await conn.execute('''WITH receipts AS (
+        SELECT j.id, min(e.occurred_at) AS occurred_at
+        FROM public.linkedin_outreach_jobs j
+        JOIN public.linkedin_outreach_events e ON e.account_id=j.account_id AND e.provider_id=j.provider_id
+          AND e.chat_id=j.chat_id AND e.message_id=ANY(j.message_ids)
+        WHERE j.account_id=$1 AND j.provider_id=$2 AND j.kind='message' AND j.status='sent'
+          AND e.kind='message.receipt.read'
+        GROUP BY j.id
+    ) UPDATE public.linkedin_outreach_jobs j SET read_at=least(j.read_at,r.occurred_at)
+    FROM receipts r WHERE j.id=r.id AND (j.read_at IS NULL OR r.occurred_at < j.read_at)''',
+        account_id, provider_id)
+
+
+async def conversation_history(conn, user, account_id, campaign_id, profile_slug, chat_id=None):
+    rows = await conn.fetch('''WITH deliveries AS (
+        SELECT id,kind,body,status,created_at,updated_at,accepted_at,read_at,replied_at,chat_id,provider_id
+        FROM public.linkedin_outreach_jobs
+        WHERE account_id=$1 AND user_id=$2::uuid AND workspace_id=$3::uuid
+          AND ((campaign_id IS NOT DISTINCT FROM $4::uuid AND profile_slug=$5) OR chat_id=$6)
+    ), timeline AS (
+        SELECT id::text AS event_id,kind,body,status,updated_at AS occurred_at,accepted_at,read_at,chat_id
+        FROM deliveries
+        UNION ALL
+        SELECT e.id,'incoming',e.body,NULL,e.occurred_at,NULL,NULL,e.chat_id
+        FROM public.linkedin_outreach_events e
+        WHERE e.account_id=$1 AND e.kind='message.new' AND EXISTS (
+          SELECT 1 FROM deliveries d WHERE d.chat_id=e.chat_id AND d.provider_id=e.provider_id
+            AND d.status='sent' AND d.created_at <= e.occurred_at
+        )
+    )
+    SELECT * FROM timeline ORDER BY occurred_at DESC,event_id DESC LIMIT 50''',
+        account_id, user.id, user.active_workspace_id, campaign_id, profile_slug, chat_id)
+    return list(reversed(rows))
 
 
 def signed_draft(message, signature):

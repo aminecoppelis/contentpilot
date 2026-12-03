@@ -1,5 +1,5 @@
 <section class="card prospectingCard" aria-labelledby="prospecting-campaigns">
-  <h2 id="prospecting-campaigns">{{ t('prospecting.new_campaign') }}</h2>
+  <h1 id="prospecting-campaigns">{{ t('prospecting.new_campaign') }}</h1>
   <form method="post" class="prospectingForm" action="/app/prospecting/campaigns" data-prospecting-brief>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="offer-prompt">{{ t('prospecting.offer_prompt') }}</label>
@@ -24,7 +24,10 @@
     {% endif %}
     {% endfor %}
     {% set options = brief %}
-    {% include 'partials/prospecting_search_options.html' %}
+    <details class="prospectingOptions" {% if result in ['draft_failed','draft_target_required'] or brief.search_criteria or brief.search_exclusions %}open{% endif %}>
+      <summary>{{ t('prospecting.search_options') }}</summary>
+      <div class="prospectingForm">{% include 'partials/prospecting_search_options.html' %}</div>
+    </details>
     <div class="prospectingActions">
       <button class="btn" type="submit" name="intent" value="save">{{ t('prospecting.save_draft') }}</button>
       <button class="btn btn-primary" type="submit" name="intent" value="launch" data-launch-confirm="{{ t('prospecting.launch_confirm', count='{count}') }}">{{ t('prospecting.launch') }}</button>

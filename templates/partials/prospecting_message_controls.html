@@ -1,0 +1,14 @@
+{% macro suggestion_icon(url, label, slug='', mode='intro') %}
+<button type="button" class="btn secondary tiny prospectingSuggestionIcon" data-message-suggestion="{{ url }}"
+        data-profile-slug="{{ slug }}" data-suggestion-mode="{{ mode }}"
+        data-suggestion-error="{{ t('prospecting.outreach.suggestion_error') }}"
+        data-suggestion-ready="{{ t('prospecting.outreach.suggestion_ready') }}"
+        data-suggestion-edited="{{ t('prospecting.outreach.suggestion_edited') }}"
+        aria-label="{{ label }}" title="{{ label }}">
+  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+       stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 2.5 14.6 9.4 21.5 12l-6.9 2.6L12 21.5l-2.6-6.9L2.5 12l6.9-2.6L12 2.5Z"/>
+    <path d="M19.5 2.5v4m-2-2h4"/>
+  </svg>
+</button>
+{% endmacro %}

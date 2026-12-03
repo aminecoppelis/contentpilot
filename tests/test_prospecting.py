@@ -28,7 +28,7 @@ def confirmation_token(response):
 
 def test_outreach_webhook_checks_signature_and_deduplicates_replies():
     conn = AsyncMock()
-    conn.fetchval.side_effect = ['acc_example', 'evt_1', 'acc_example', None]
+    conn.fetchval.side_effect = ['acc_example', 'evt_1', 'acc_example', None, 'acc_example', 'evt_2']
 
     @asynccontextmanager
     async def acquire():
@@ -39,10 +39,15 @@ def test_outreach_webhook_checks_signature_and_deduplicates_replies():
     app.include_router(prospecting.router, prefix='/app')
     event = {'id': 'evt_1', 'type': 'message.new', 'account_provider': 'linkedin', 'account_id': 'acc_example',
              'payload': {'is_sender': False, 'sender_id': 'ACoExample', 'chat_id': 'chat1',
-                         'timestamp': '2026-12-01T10:00:00Z'}}
+                         'timestamp': '2026-12-01T10:00:00Z', 'text': 'On en parle demain ?'}}
+    receipt = {**event, 'id': 'evt_2', 'type': 'message.receipt.read',
+               'payload': {'user_id': 'ACoExample', 'chat_id': 'chat1', 'message_id': 'message_1',
+                           'timestamp': '2026-12-01T09:59:00Z'}}
     raw = json.dumps(event).encode()
     timestamp = str(int(time.time()))
     digest = hmac.digest(b'example-secret', timestamp.encode() + b'.' + raw, 'sha256').hex()
+    receipt_raw = json.dumps(receipt).encode()
+    receipt_digest = hmac.digest(b'example-secret', timestamp.encode() + b'.' + receipt_raw, 'sha256').hex()
     headers = {'unipile-signature': f't={timestamp},v0={digest}'}
     synchronize = AsyncMock()
     with TestClient(app) as client, patch.object(prospecting, 'get_settings', return_value=SimpleNamespace(
@@ -53,21 +58,33 @@ def test_outreach_webhook_checks_signature_and_deduplicates_replies():
         assert client.post(path, content=raw + b' ', headers=headers).status_code == 401
         assert client.post(path, content=raw, headers=headers).status_code == 204
         assert client.post(path, content=raw, headers=headers).status_code == 204
-    synchronize.assert_awaited_once_with(conn, 'acc_example', 'ACoExample')
+        assert client.post(path, content=receipt_raw,
+                           headers={'unipile-signature': f't={timestamp},v0={receipt_digest}'}).status_code == 204
+    assert synchronize.await_count == 2
+    synchronize.assert_awaited_with(conn, 'acc_example', 'ACoExample')
+    assert conn.fetchval.await_args_list[1].args[-2:] == (None, 'On en parle demain ?')
+    assert conn.fetchval.await_args.args[1:6] == ('evt_2', 'acc_example', 'message.receipt.read', 'ACoExample', 'chat1')
+    assert conn.fetchval.await_args.args[-2:] == ('message_1', None)
 
 
 def test_outreach_tracking_displays_each_jobs_stored_message():
     user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
                     session_id='test-session', request_token='test-token', is_super_admin=True)
     conn = AsyncMock()
-    common = {'campaign_id': None, 'kind': 'message', 'sender': 'Compte LinkedIn',
+    common = {'campaign_id': None, 'kind': 'message', 'sender': 'Compte LinkedIn', 'todo_count': 2,
               'updated_at': datetime.now(timezone.utc), 'accepted_at': None, 'replied_at': None}
-    conn.fetch.return_value = [
-        {**common, 'id': uuid4(), 'display_name': 'Marie', 'status': 'sent',
-         'body': 'Bonjour Marie,\nVoici mon idée <en bref>.\n\nSignature'},
+    sent_id, accepted_id, pending_id = uuid4(), uuid4(), uuid4()
+    rows = [
+        {**common, 'id': sent_id, 'display_name': 'Marie', 'status': 'sent', 'can_follow_up': True,
+         'body': 'Bonjour Marie,\nVoici mon idée <en bref>.\n\nSignature',
+         'read_at': common['updated_at'], 'replied_at': common['updated_at']},
         {**common, 'id': uuid4(), 'display_name': 'Paul', 'status': 'failed', 'body': 'Bonjour Paul',
          'reason': 'unipile_invalid_parameters', 'upstream_status': 400},
+        {**common, 'id': accepted_id, 'display_name': 'Lou', 'kind': 'invitation', 'status': 'sent',
+         'accepted_at': common['updated_at'], 'can_follow_up': True, 'body': ''},
+        {**common, 'id': pending_id, 'display_name': 'Romain', 'kind': 'invitation', 'status': 'sent', 'body': ''},
     ]
+    conn.fetch.side_effect = [rows, [rows[0], rows[2]], [{'id': None, 'todo_count': 0}]]
 
     @asynccontextmanager
     async def acquire():
@@ -79,6 +96,8 @@ def test_outreach_tracking_displays_each_jobs_stored_message():
     with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
          patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)):
         response = client.get('/app/prospecting/outreach?lang=fr')
+        todo = client.get('/app/prospecting/outreach?tab=todo&lang=fr')
+        empty = client.get('/app/prospecting/outreach?tab=todo&lang=fr')
 
     assert response.status_code == 200
     assert response.headers['cache-control'] == 'no-store'
@@ -88,6 +107,127 @@ def test_outreach_tracking_displays_each_jobs_stored_message():
     assert 'Bonjour Marie,\nVoici mon idée &lt;en bref&gt;.\n\nSignature</p>' in response.text
     assert '<div class="prospectingOutreachText" dir="auto">Bonjour Paul</div>' in response.text
     assert 'Réessayer' in response.text
+    assert 'Envoyé Lu Réponse reçue' in response.text
+    assert f'/outreach/{sent_id}/compose">Répondre</a>' in response.text
+    assert 'Envoyé Invitation acceptée' in response.text
+    assert f'/outreach/{accepted_id}/compose">Écrire un message</a>' in response.text
+    assert 'En attente d’acceptation' in response.text
+    assert f'/outreach/{pending_id}/compose">Romain</a>' in response.text
+    assert f'/outreach/{pending_id}/compose">Écrire un message</a>' not in response.text
+    assert todo.status_code == empty.status_code == 200
+    assert 'À traiter <span class="prospectingSectionCount">2</span>' in todo.text
+    assert f'/outreach/{sent_id}/compose?tab=todo">Répondre</a>' in todo.text
+    assert 'Bonjour Paul' not in todo.text
+    assert 'Aucune invitation acceptée ni réponse à traiter.' in empty.text
+    assert [call.args[-1] for call in conn.fetch.await_args_list] == [False, True, True]
+
+
+def test_outreach_composer_shows_history_suggests_reply_and_confirms_in_original_chat():
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    job_id, campaign_id = uuid4(), uuid4()
+    job = {'id': job_id, 'campaign_id': campaign_id, 'account_id': 'acc_example', 'profile_slug': 'marie',
+           'display_name': 'Marie', 'sender': 'Compte LinkedIn', 'signature': 'Signature', 'draft_message': '',
+           'chat_id': 'chat/123==', 'provider_id': 'ACoExample', 'can_follow_up': True, 'tone': 'friendly'}
+    invitation = {**job, 'kind': 'invitation', 'chat_id': None}
+    message = {**job, 'kind': 'message'}
+    conn.fetchrow.side_effect = [invitation, message, message, message, message,
+                                 {**message, 'can_follow_up': False}, None]
+    occurred = datetime.now(timezone.utc)
+    conn.fetch.return_value = [
+        {'kind': 'incoming', 'status': None, 'body': 'Conversation distincte',
+         'occurred_at': occurred, 'chat_id': 'other-chat'},
+        {'kind': 'incoming', 'status': None, 'body': 'Oui, jeudi <matin>.',
+         'occurred_at': occurred, 'chat_id': job['chat_id']},
+        {'kind': 'message', 'status': 'sent', 'body': 'Avez-vous un moment cette semaine ?',
+         'occurred_at': occurred, 'chat_id': job['chat_id']},
+    ]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    quota = AsyncMock(return_value={'remaining': 3, 'limit': 10, 'timezone': 'Europe/Paris'})
+    enqueue = AsyncMock(return_value=1)
+    suggest = AsyncMock(return_value='Entendu, à jeudi !')
+    path = f'/app/prospecting/outreach/{job_id}/compose'
+    form = {'csrf': 'test-csrf', 'submission_id': str(uuid4()), 'message': 'Entendu, à jeudi !'}
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(prospecting, 'get_settings', return_value=SimpleNamespace(session_cookie_name='session')), \
+         patch.object(prospecting.prospecting_queue, 'quota_for', quota), \
+         patch.object(prospecting.ai, 'suggest_prospecting_message', suggest), \
+         patch.object(prospecting.prospecting_queue, 'enqueue', enqueue):
+        client.cookies.set('session', 'test-session')
+        invited = client.get(path + '?lang=fr')
+        replied = client.get(path + '?lang=fr')
+        suggestion = client.post(path.replace('/compose', '/suggestion') + '?lang=fr',
+                                 data={'csrf': 'test-csrf', 'current': 'Merci'})
+        preview = client.post(path, data=form, follow_redirects=False)
+        enqueue.assert_not_awaited()
+        answer = client.post(path, data={**form, 'confirmation': confirmation_token(preview)}, follow_redirects=False)
+        history_only = client.get(path)
+        unavailable = client.get(path)
+
+    assert invited.status_code == replied.status_code == 200
+    assert 'merci d’avoir accepté mon invitation.' in invited.text
+    assert 'Signature</textarea>' in invited.text
+    assert 'Historique de la conversation' in replied.text
+    assert 'Oui, jeudi &lt;matin&gt;.' in replied.text
+    assert 'Suggérer une réponse avec l’IA' in replied.text
+    assert history_only.status_code == 200 and '<textarea id="outreach-message"' not in history_only.text
+    assert suggestion.json() == {'text': 'Entendu, à jeudi !'}
+    mode, context, locale = suggest.await_args.args
+    assert (mode, locale, context['current_draft']) == ('reply', 'fr', 'Merci')
+    assert context['conversation'] == [
+        {'kind': 'message', 'text': 'Avez-vous un moment cette semaine ?'},
+        {'kind': 'incoming', 'text': 'Oui, jeudi <matin>.'},
+    ]
+    assert unavailable.status_code == 404
+    assert answer.status_code == 303 and 'result=outreach_queued' in answer.headers['location']
+    enqueue.assert_awaited_once_with(user, 'acc_example', campaign_id, 'message', form['submission_id'],
+                                   {'marie': form['message']}, spread=False, chat_id='chat/123==',
+                                   provider_id='ACoExample')
+
+
+def test_suggest_contact_message_scopes_draft_to_the_requested_prospect():
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    campaign = {'id': uuid4(), 'goal': 'Découvrir les besoins', 'offer': 'Un échange gratuit'}
+    conn.fetchrow.side_effect = [
+        {'signature': 'SocialAI'}, {'display_name': 'Lou', 'headline': 'Responsable commerciale'},
+        None, None,
+    ]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    suggest = AsyncMock(return_value='Bonjour Lou')
+    url = f"/app/prospecting/campaigns/{campaign['id']}/message-suggestion?lang=fr"
+    form = {'csrf': 'test-csrf', 'profile_slug': 'lou', 'current': 'Bonjour autrement', 'tone': 'formal'}
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'owned_campaign', AsyncMock(return_value=campaign)), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(prospecting.ai, 'suggest_prospecting_message', suggest):
+        response = client.post(url, data=form)
+        blocked = client.post(url, data={**form, 'profile_slug': 'other'})
+
+    assert response.json() == {'text': 'Bonjour Lou\n\nSocialAI'}
+    assert response.headers['cache-control'] == 'no-store'
+    assert blocked.status_code == 404
+    assert suggest.await_count == 1
+    mode, context, locale = suggest.await_args.args
+    assert (mode, locale, context['contact']['display_name'], context['tone']) == ('intro', 'fr', 'Lou', 'formal')
+    assert context['campaign']['offer'] == 'Un échange gratuit'
 
 
 def test_prospect_page_shows_detailed_profile_and_only_a_connection_can_send_a_message():
@@ -187,6 +327,22 @@ def test_linkedin_send_distinguishes_unipile_and_provider_rejections(caplog):
     assert 'version=v2 type=api/invalid_parameters req_id=req_example fields=users_ids' in caplog.text
     for private_value in ('private recipient', 'acc_example', 'ACoExample', 'Bonjour'):
         assert private_value not in caplog.text
+
+
+def test_linkedin_reply_uses_the_original_chat_and_records_message_ids():
+    receipt = {}
+    with patch.object(unipile, 'uses_v2', return_value=True), \
+         patch.object(unipile, 'get_profile', AsyncMock()) as lookup, \
+         patch.object(unipile, 'request', AsyncMock(return_value={'message_id': ['message_2']})) as upstream:
+        outcome = asyncio.run(prospecting.send_to_profile(
+            'acc_example', 'marie', 'À jeudi !', chat_id='chat/123==', provider_id='ACoExample', receipt=receipt,
+        ))
+
+    assert outcome == ('sent', None, None)
+    assert receipt == {'provider_id': 'ACoExample', 'message_ids': ['message_2']}
+    lookup.assert_not_awaited()
+    upstream.assert_awaited_once_with('POST', 'acc_example/chats/chat%2F123%3D%3D/messages/send',
+                                     json={'text': 'À jeudi !'})
 
 
 def test_provider_id_is_not_used_as_a_public_profile_link():

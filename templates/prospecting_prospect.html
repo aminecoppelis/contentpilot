@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
+{% from 'partials/prospecting_message_controls.html' import suggestion_icon with context %}
 {% block title %}{{ contact.display_name }} · {{ t('prospecting.nav') }}{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=6">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=12">{% endblock %}
 {% block content %}
 {% set endpoint = '/app/prospecting/campaigns/' ~ campaign.id %}
 <div class="prospectingPage prospectingPage--profile">
@@ -56,8 +57,13 @@
       <input type="hidden" name="single" value="{{ contact.profile_slug }}">
       <input type="hidden" name="submission_id" value="{{ submission_id }}">
       <label for="prospect-message">{{ t('prospecting.personalized_message') }}</label>
-      <textarea id="prospect-message" name="message:{{ contact.profile_slug }}" rows="6" maxlength="3000"
-                data-prospect-message aria-describedby="prospect-message-count" {% if locked or contact.ignored_at %}readonly{% endif %}>{{ contact.draft_message }}</textarea>
+      <div class="prospectingMessageEditor" data-message-editor>
+        <textarea id="prospect-message" name="message:{{ contact.profile_slug }}" rows="6" maxlength="3000"
+                  data-prospect-message aria-describedby="prospect-message-count" {% if locked or contact.ignored_at %}readonly{% endif %}>{{ contact.draft_message }}</textarea>
+        {% if not locked and not contact.ignored_at %}
+        {{ suggestion_icon(endpoint ~ '/message-suggestion', t('prospecting.outreach.suggest_message'), contact.profile_slug) }}
+        {% endif %}
+      </div>
       <output id="prospect-message-count" for="prospect-message" data-prospect-count>{{ contact.draft_message|length }} / 3000</output>
       {% if not locked and not contact.ignored_at %}
       <div class="prospectingActions">
@@ -68,11 +74,13 @@
       <select id="prospect-tone" name="tone">
         {% for tone in ['friendly', 'formal', 'direct', 'casual'] %}<option value="{{ tone }}">{{ t('prospecting.tone.' ~ tone) }}</option>{% endfor %}
       </select>
-      <button class="btn" type="submit" formaction="{{ endpoint }}/draft-messages?detail=true">{{ t('prospecting.regenerate') }}</button>
       {% endif %}
       {% if can_outreach and not connected and contact.invitation_status not in ['invited', 'sending', 'unknown'] %}
       <label for="prospect-invitation">{{ t('prospecting.invitation.note') }}</label>
-      <textarea id="prospect-invitation" name="note" rows="2" maxlength="300" data-prospect-message aria-describedby="prospect-invitation-count"></textarea>
+      <div class="prospectingMessageEditor" data-message-editor>
+        <textarea id="prospect-invitation" name="note" rows="2" maxlength="300" data-prospect-message aria-describedby="prospect-invitation-count"></textarea>
+        {{ suggestion_icon(endpoint ~ '/message-suggestion', t('prospecting.outreach.suggest_message'), contact.profile_slug, 'invitation') }}
+      </div>
       <output id="prospect-invitation-count" for="prospect-invitation" data-prospect-count>0 / 300</output>
       <button class="btn" type="submit" formaction="{{ endpoint }}/invitations">{{ t('prospecting.prepare.invitation') }}</button>
       {% endif %}
@@ -87,7 +95,9 @@
   </section>
   <section class="card prospectingCard">
     <h2>{{ t('prospecting.profile_history') }}</h2>
-    {% if history or contact.invitation_updated_at %}
+    {% if timeline %}
+    {% include 'partials/prospecting_timeline.html' %}
+    {% elif history or contact.invitation_updated_at %}
     <ul class="prospectingHistory">
       {% if contact.invitation_updated_at %}
         <li>{{ t('prospecting.invitation.' ~ contact.invitation_status) }} · <time datetime="{{ contact.invitation_updated_at.isoformat() }}">{{ contact.invitation_updated_at.strftime('%Y-%m-%d %H:%M UTC') }}</time></li>

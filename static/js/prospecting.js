@@ -1,4 +1,42 @@
 (() => {
+  document.addEventListener('click', async event => {
+    const button = event.target.closest('[data-message-suggestion]');
+    if (!button || button.disabled) return;
+    const field = button.closest('[data-message-editor]')?.querySelector('textarea');
+    const csrf = button.form?.elements.namedItem('csrf')?.value;
+    if (!field || field.readOnly || !csrf) return;
+    const current = field.value;
+    const body = new URLSearchParams({
+      csrf, current,
+      profile_slug: button.dataset.profileSlug,
+      mode: button.dataset.suggestionMode,
+      tone: button.form.elements.namedItem('tone')?.value || '',
+    });
+    const url = new URL(button.dataset.messageSuggestion, window.location.href);
+    url.searchParams.set('lang', document.documentElement.lang);
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch(url, { method: 'POST', body, headers: { Accept: 'application/json' } });
+      const result = await response.json();
+      if (!response.ok || typeof result.text !== 'string' || result.text.length > field.maxLength) {
+        window.pgToast?.(result.error || button.dataset.suggestionError, 'error');
+        return;
+      }
+      if (field.value !== current) {
+        window.pgToast?.(button.dataset.suggestionEdited, 'info');
+        return;
+      }
+      field.value = result.text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      window.pgToast?.(button.dataset.suggestionReady, 'success');
+    } catch {
+      window.pgToast?.(button.dataset.suggestionError, 'error');
+    } finally {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  });
   document.addEventListener('submit', event => {
     const text = event.submitter?.dataset.outreachConfirm;
     if (text && !window.confirm(text)) event.preventDefault();
@@ -58,6 +96,10 @@
     const progress = brief.querySelector('[data-draft-progress]');
     let confirming = false;
     let confirmed = false;
+    brief.addEventListener('invalid', event => {
+      const options = event.target.closest('details');
+      if (options) options.open = true;
+    }, true);
     brief.addEventListener('submit', async event => {
       if (!progress.hidden || confirming) {
         event.preventDefault();
@@ -98,6 +140,7 @@
     }));
     const selection = form.querySelector('[data-prospect-selected]');
     const bulk = form.querySelector('[data-prospect-bulk]');
+    const limitNotice = bulk.querySelector('[data-prospect-limit]');
     let grid;
     let submitPath = '';
     document.addEventListener('pg:grid-ready', event => {
@@ -108,6 +151,11 @@
       const count = rows.filter(row => row.checkbox.checked).length;
       selection.textContent = selection.dataset.label.replace('{count}', count);
       bulk.hidden = count === 0;
+      if (limitNotice) {
+        const exceeded = count > Number(limitNotice.dataset.prospectLimit);
+        limitNotice.hidden = !exceeded;
+        bulk.querySelectorAll('[data-limit-selection]').forEach(button => { button.disabled = exceeded; });
+      }
     }
 
     function pickedRows(scope) {

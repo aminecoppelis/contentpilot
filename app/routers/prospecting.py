@@ -37,6 +37,34 @@ CampaignSection = Literal['suggestions', 'contacts', 'ignored']
 CONFIRMATION_TTL = 900
 photo_requests = asyncio.Semaphore(3)
 
+OUTREACH_FOLLOW_UP = """a.unipile_account_id IS NOT NULL AND j.status='sent' AND (
+  (j.kind='invitation' AND j.accepted_at IS NOT NULL
+    AND (j.campaign_id IS NULL OR (c.added_at IS NOT NULL AND c.ignored_at IS NULL))
+    AND NOT EXISTS (
+      SELECT 1 FROM public.linkedin_outreach_jobs m
+      WHERE m.account_id=j.account_id AND m.user_id=j.user_id AND m.workspace_id=j.workspace_id
+        AND m.campaign_id IS NOT DISTINCT FROM j.campaign_id
+        AND (m.profile_slug=j.profile_slug OR m.provider_id=j.provider_id)
+        AND m.kind='message' AND m.status IN ('queued','paused','sending','sent','unknown')
+    ) AND NOT EXISTS (
+      SELECT 1 FROM public.linkedin_prospecting_messages m
+      WHERE m.campaign_id=j.campaign_id AND m.profile_slug=j.profile_slug
+        AND m.status IN ('pending','sent','unknown')
+    )
+  )
+  OR (j.kind='message' AND j.replied_at IS NOT NULL AND j.chat_id IS NOT NULL AND j.provider_id IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM public.linkedin_outreach_jobs m
+      WHERE m.account_id=j.account_id AND m.user_id=j.user_id AND m.workspace_id=j.workspace_id
+        AND m.kind='message' AND m.chat_id=j.chat_id AND m.provider_id=j.provider_id
+        AND (
+          (m.status='sent' AND (m.updated_at,m.created_at,m.id)>(j.updated_at,j.created_at,j.id))
+          OR (m.status IN ('queued','paused','sending','unknown') AND m.created_at>=j.replied_at)
+        )
+    )
+  )
+)"""
+
 
 async def search_options(request: Request, search_criteria: str = Form(default='', max_length=1200),
                          search_exclusions: str = Form(default='', max_length=1200),
@@ -79,7 +107,7 @@ def notice(status, campaign_id=None, slug=None, *, section=None):
 
 
 async def outreach_confirmation(request, user, csrf, account, campaign_id, *, confirmation,
-                                kind, payload, recipients, blocked=(), spread=False):
+                                kind, payload, recipients, blocked=(), spread=False, back_url=None):
     """Bind the final POST to the exact action and texts shown in the preview."""
     now = int(time.time())
     settings = get_settings()
@@ -110,7 +138,7 @@ async def outreach_confirmation(request, user, csrf, account, campaign_id, *, co
     expires = now + CONFIRMATION_TTL
     fields = [(name, value) for name, values in payload.items()
               for value in (values if isinstance(values, list) else [values])]
-    campaign_url = f'{PAGE}/campaigns/{campaign_id}?section=contacts' if campaign_id else PAGE
+    campaign_url = back_url or (f'{PAGE}/campaigns/{campaign_id}?section=contacts' if campaign_id else PAGE)
     return templates.TemplateResponse(request, 'prospecting_confirmation.html', {
         'auth_user': user, 'active_nav': 'prospecting', 'action': request.url.path,
         'campaign_url': campaign_url, 'kind': kind, 'account': account, 'recipients': recipients,
@@ -178,6 +206,7 @@ async def prospect_detail(request: Request, campaign_id: UUID, slug: str, result
         history = await conn.fetch('''SELECT status, failure_reason, upstream_status, created_at
             FROM public.linkedin_prospecting_messages
             WHERE campaign_id=$1 AND profile_slug=$2 ORDER BY created_at DESC LIMIT 20''', campaign_id, slug)
+        timeline = await prospecting_queue.conversation_history(conn, user, account_id, campaign_id, slug) if account_id else []
 
     profile, posts = {}, []
     opaque = unipile.is_opaque_linkedin_id(slug)
@@ -206,7 +235,7 @@ async def prospect_detail(request: Request, campaign_id: UUID, slug: str, result
         scores = json.loads(scores)
     return templates.TemplateResponse(request, 'prospecting_prospect.html', {
         'auth_user': user, 'active_nav': 'prospecting', 'campaign': campaign, 'contact': contact,
-        'profile': unipile.linkedin_profile_sections(profile), 'posts': posts, 'history': history, 'scores': scores,
+        'profile': unipile.linkedin_profile_sections(profile), 'posts': posts, 'history': history, 'timeline': timeline, 'scores': scores,
         'profile_loaded': bool(profile), 'opaque': opaque, 'connected': connected,
         'photo': unipile.linkedin_photo(profile) or contact.get('photo_url'),
         'can_outreach': bool(account_id and unipile.api_origin() and contact['added_at'] and not contact['ignored_at'] and not opaque),
@@ -601,6 +630,58 @@ async def draft_messages(request: Request, campaign_id: UUID, csrf: str = Form()
     return notice('message_drafts_ready', campaign_id, destination, section='contacts')
 
 
+async def message_suggestion(request, *, mode, campaign, contact, current, tone, signature='', history=()):
+    locale = resolve_locale(request)
+    if signature and current.endswith(signature):
+        current = current.removesuffix(signature).rstrip()
+    context = {
+        'campaign': {key: campaign.get(key) for key in ('target', 'goal', 'offer')},
+        'contact': {key: str(contact.get(key) or '')[:400] for key in ('display_name', 'headline', 'company')},
+        'current_draft': current,
+        'tone': tone or prospecting_queue.DEFAULTS['tone'],
+        'conversation': history,
+    }
+    try:
+        draft = await asyncio.wait_for(ai.suggest_prospecting_message(mode, context, locale), timeout=50)
+        limit = 300 if mode == 'invitation' else 3000
+        if len(draft) > limit:
+            raise ai.AIGenerationError('Prospecting suggestion exceeds field length')
+        draft = prospecting_queue.signed_draft(draft, signature)
+    except (ai.AIGenerationError, httpx.HTTPError, asyncio.TimeoutError):
+        return JSONResponse({'error': translate('prospecting.outreach.suggestion_error', locale)}, status_code=502)
+    return JSONResponse({'text': draft}, headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/prospecting/campaigns/{campaign_id}/message-suggestion')
+async def suggest_contact_message(
+    request: Request, campaign_id: UUID, csrf: str = Form(), current: str = Form(default='', max_length=3000),
+    profile_slug: str = Form(default='', max_length=160), mode: Literal['intro', 'invitation'] = Form(default='intro'),
+    tone: str = Form(default='', pattern='^(|formal|friendly|direct|casual)$'), user=Depends(require_admin),
+):
+    check_form(request, user, csrf)
+    async with get_pool().acquire() as conn:
+        campaign = await owned_campaign(conn, user, campaign_id)
+        account = await connected_account(conn, user) or {}
+        contact = {}
+        if profile_slug:
+            contact = await conn.fetchrow('''SELECT c.display_name, c.headline, c.company FROM public.linkedin_prospecting_contacts c
+                WHERE c.campaign_id=$1 AND c.profile_slug=$2 AND c.ignored_at IS NULL
+                  AND (c.added_at IS NOT NULL OR (c.is_qualified AND ($3::uuid IS NULL OR c.qualification_run_id=$3)))
+                  AND ($4='invitation' OR NOT EXISTS (
+                    SELECT 1 FROM public.linkedin_prospecting_messages m
+                    WHERE m.campaign_id=c.campaign_id AND m.profile_slug=c.profile_slug
+                      AND m.status IN ('pending','sent','unknown')
+                  ))''', campaign_id, profile_slug, campaign.get('search_run_id'), mode)
+            if contact is None:
+                raise HTTPException(404)
+        elif mode != 'invitation':
+            raise HTTPException(422)
+    return await message_suggestion(
+        request, mode=mode, campaign=campaign, contact=contact, current=current.strip(),
+        tone=tone or account.get('tone'), signature=(account.get('signature') or '') if mode == 'intro' else '',
+    )
+
+
 @router.post('/prospecting/connect')
 async def connect(request: Request, csrf: str = Form(), user=Depends(require_admin)):
     check_form(request, user, csrf)
@@ -719,23 +800,34 @@ async def outreach_event(request: Request):
         raise HTTPException(422)
     event_id, account_id, kind, payload = (event.get(key) for key in ('id', 'account_id', 'type', 'payload'))
     provider = event.get('account_provider')
-    if not isinstance(provider, str) or provider.lower() != 'linkedin' or kind not in ('relation.new', 'message.new'):
+    supported = ('relation.new', 'message.new', 'message.receipt.read')
+    if not isinstance(provider, str) or provider.lower() != 'linkedin' or kind not in supported:
         return Response(status_code=204)
     if not (isinstance(event_id, str) and 0 < len(event_id) <= 128 and isinstance(account_id, str)
             and ACCOUNT_ID.fullmatch(account_id) and isinstance(payload, dict)):
         raise HTTPException(422)
-    chat_id = None
-    if kind == 'message.new':
-        if payload.get('is_sender') is not False or payload.get('is_event'):
-            return Response(status_code=204)
-        provider_id, chat_id = payload.get('sender_id'), payload.get('chat_id')
-        if not isinstance(chat_id, str) or not 0 < len(chat_id) <= 512:
-            raise HTTPException(422)
-        timestamp = payload.get('timestamp')
-    else:
+    chat_id = message_id = text = None
+    if kind == 'relation.new':
         relation_user = payload.get('user')
         provider_id = (relation_user.get('id') if isinstance(relation_user, dict) else None) or payload.get('id')
         timestamp = event.get('created_at')
+    else:
+        chat_id = payload.get('chat_id')
+        timestamp = payload.get('timestamp')
+        if not isinstance(chat_id, str) or not 0 < len(chat_id) <= 512:
+            raise HTTPException(422)
+        if kind == 'message.receipt.read':
+            provider_id = payload.get('user_id')
+            message_id = payload.get('message_id')
+            if not isinstance(message_id, str) or not 0 < len(message_id) <= 512:
+                raise HTTPException(422)
+        else:
+            if payload.get('is_sender') is not False or payload.get('is_event'):
+                return Response(status_code=204)
+            provider_id = payload.get('sender_id')
+            incoming = payload.get('text')
+            if isinstance(incoming, str):
+                text = incoming.replace('\x00', '')[:8000]
     if not isinstance(provider_id, str) or not 0 < len(provider_id) <= 160 or not isinstance(timestamp, str):
         raise HTTPException(422)
     try:
@@ -749,8 +841,16 @@ async def outreach_event(request: Request):
             WHERE unipile_account_id=$1 FOR UPDATE''', account_id)
         if tracked:
             inserted = await conn.fetchval('''INSERT INTO public.linkedin_outreach_events
-                (id,account_id,kind,provider_id,chat_id,occurred_at) VALUES ($1,$2,$3,$4,$5,$6)
-                ON CONFLICT DO NOTHING RETURNING id''', event_id, account_id, kind, provider_id, chat_id, occurred_at)
+                (id,account_id,kind,provider_id,chat_id,occurred_at,message_id,body)
+                SELECT $1,$2,$3,$4,$5,$6,$7,$8
+                WHERE $3='relation.new' OR EXISTS (
+                    SELECT 1 FROM public.linkedin_outreach_jobs j
+                    WHERE j.account_id=$2 AND j.provider_id=$4 AND j.kind='message'
+                      AND ((j.status='sent' AND j.chat_id=$5)
+                        OR (j.status='sending' AND (j.chat_id=$5 OR j.chat_id IS NULL)))
+                )
+                ON CONFLICT DO NOTHING RETURNING id''',
+                event_id, account_id, kind, provider_id, chat_id, occurred_at, message_id, text)
             if inserted:
                 await prospecting_queue.apply_events(conn, account_id, provider_id)
     return Response(status_code=204)
@@ -1009,23 +1109,130 @@ async def send_batch(user, submission_id, slugs, message, campaign_id=None, *, a
 
 @router.get('/prospecting/outreach', response_class=HTMLResponse)
 async def outreach_page(request: Request, campaign_id: UUID | None = None, result: str = '',
-                        page: int = Query(default=1, ge=1, le=1000000), user=Depends(require_admin)):
+                        page: int = Query(default=1, ge=1, le=1000000),
+                        tab: Literal['all', 'todo'] = 'all', user=Depends(require_admin)):
     async with get_pool().acquire() as conn:
         campaign = await owned_campaign(conn, user, campaign_id) if campaign_id else None
-        jobs = await conn.fetch('''SELECT j.id, j.campaign_id, j.kind, j.profile_slug, j.body, j.status, j.reason, j.upstream_status,
-            j.created_at, j.updated_at, j.accepted_at, j.replied_at, c.display_name, a.display_name AS sender
+        rows = await conn.fetch(f'''WITH tracking AS (
+            SELECT j.id,j.campaign_id,j.kind,j.profile_slug,j.body,j.status,j.reason,j.upstream_status,
+              j.created_at,j.updated_at,j.accepted_at,j.read_at,j.replied_at,c.display_name,a.display_name AS sender,
+              ({OUTREACH_FOLLOW_UP}) AS can_follow_up
             FROM public.linkedin_outreach_jobs j
             LEFT JOIN public.linkedin_prospecting_contacts c ON c.campaign_id=j.campaign_id AND c.profile_slug=j.profile_slug
             LEFT JOIN public.linkedin_prospecting_accounts a ON a.unipile_account_id=j.account_id
               AND a.user_id=j.user_id AND a.workspace_id=j.workspace_id
             WHERE j.user_id=$1::uuid AND j.workspace_id=$2::uuid AND ($3::uuid IS NULL OR j.campaign_id=$3)
-            ORDER BY (j.status IN ('queued','paused','sending')) DESC, j.created_at DESC,j.id DESC
-            LIMIT 101 OFFSET $4''', user.id, user.active_workspace_id, campaign_id, (page - 1) * 100)
+        ), totals AS (
+            SELECT count(*) FILTER (WHERE can_follow_up) AS todo_count FROM tracking
+        ), page_rows AS (
+            SELECT * FROM tracking WHERE NOT $5::boolean OR can_follow_up
+            ORDER BY (status IN ('queued','paused','sending')) DESC,
+              CASE WHEN $5 THEN coalesce(replied_at,accepted_at) ELSE created_at END DESC,id DESC
+            LIMIT 101 OFFSET $4
+        )
+        SELECT page_rows.*,totals.todo_count FROM totals LEFT JOIN page_rows ON true
+        ORDER BY (status IN ('queued','paused','sending')) DESC,
+          CASE WHEN $5 THEN coalesce(replied_at,accepted_at) ELSE created_at END DESC,id DESC''',
+            user.id, user.active_workspace_id, campaign_id, (page - 1) * 100, tab == 'todo')
+    jobs = [row for row in rows if row['id'] is not None]
     return templates.TemplateResponse(request, 'prospecting_outreach.html', {
         'auth_user': user, 'active_nav': 'prospecting', 'campaign': campaign, 'jobs': jobs[:100],
-        'page': page, 'has_next': len(jobs) > 100,
+        'page': page, 'has_next': len(jobs) > 100, 'tab': tab, 'todo_count': rows[0]['todo_count'] if rows else 0,
         'result': result, 'csrf': form_token(request, user),
     }, headers={'Cache-Control': 'no-store'})
+
+
+async def outreach_conversation(conn, user, job_id):
+    job = await conn.fetchrow(f'''SELECT j.id, j.campaign_id, j.account_id, j.profile_slug, j.kind, j.body,
+        j.chat_id, j.provider_id, c.display_name, c.headline, c.company, c.draft_message, a.display_name AS sender,
+        s.signature, s.tone, p.target, p.goal, p.offer,
+        ({OUTREACH_FOLLOW_UP}) AS can_follow_up
+        FROM public.linkedin_outreach_jobs j
+        LEFT JOIN public.linkedin_prospecting_accounts a ON a.unipile_account_id=j.account_id
+          AND a.user_id=j.user_id AND a.workspace_id=j.workspace_id
+        LEFT JOIN public.linkedin_prospecting_campaigns p ON p.id=j.campaign_id
+          AND p.user_id=j.user_id AND p.workspace_id=j.workspace_id
+        LEFT JOIN public.linkedin_prospecting_contacts c ON c.campaign_id=j.campaign_id AND c.profile_slug=j.profile_slug
+        LEFT JOIN public.linkedin_outreach_settings s ON s.account_id=j.account_id
+        WHERE j.id=$1 AND j.user_id=$2::uuid AND j.workspace_id=$3::uuid''',
+        job_id, user.id, user.active_workspace_id)
+    if job is None:
+        raise HTTPException(404)
+    return job
+
+
+@router.get('/prospecting/outreach/{job_id}/compose', response_class=HTMLResponse)
+async def outreach_compose_page(request: Request, job_id: UUID, result: str = '',
+                                tab: Literal['all', 'todo'] = 'all', campaign_view: bool = False,
+                                user=Depends(require_admin)):
+    async with get_pool().acquire() as conn:
+        job = await outreach_conversation(conn, user, job_id)
+        timeline = await prospecting_queue.conversation_history(
+            conn, user, job['account_id'], job['campaign_id'], job['profile_slug'], job['chat_id'],
+        )
+    draft = ''
+    if job['can_follow_up'] and job['kind'] == 'invitation':
+        draft = job['draft_message'] or prospecting_queue.signed_draft(
+            translate('prospecting.outreach.accepted_draft', resolve_locale(request)), job['signature'] or '')
+    scope = {'tab': tab}
+    if campaign_view and job['campaign_id']:
+        scope['campaign_id'] = str(job['campaign_id'])
+    return templates.TemplateResponse(request, 'prospecting_outreach_compose.html', {
+        'auth_user': user, 'active_nav': 'prospecting', 'job': job, 'draft': draft, 'result': result, 'timeline': timeline,
+        'submission_id': uuid4(), 'csrf': form_token(request, user), 'back_url': f'{PAGE}/outreach?{urlencode(scope)}',
+    }, headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/prospecting/outreach/{job_id}/compose')
+async def prepare_outreach_message(request: Request, job_id: UUID, csrf: str = Form(), submission_id: UUID = Form(),
+                                   message: str = Form(max_length=3000), confirmation: str = Form(default='', max_length=80),
+                                   spread: bool = Form(default=False), user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    async with get_pool().acquire() as conn:
+        job = await outreach_conversation(conn, user, job_id)
+    if not job['can_follow_up']:
+        return RedirectResponse(f'{PAGE}/outreach/{job_id}/compose?result=outreach_unchanged', status_code=303)
+    back_url = f'{PAGE}/outreach/{job_id}/compose'
+    message = normalize_outreach_text(message)
+    if not message:
+        return RedirectResponse(f'{back_url}?result=message_required', status_code=303)
+    account = {'unipile_account_id': job['account_id'], 'display_name': job['sender']}
+    review = await outreach_confirmation(
+        request, user, csrf, account, job['campaign_id'], confirmation=confirmation, kind='message',
+        payload={'submission_id': str(submission_id), 'message': message},
+        recipients=[{'name': job['display_name'] or job['profile_slug'], 'text': message}],
+        spread=spread, back_url=back_url,
+    )
+    if review is not None:
+        return review
+    queued = await prospecting_queue.enqueue(
+        user, job['account_id'], job['campaign_id'], 'message', str(submission_id), {job['profile_slug']: message},
+        spread=spread, chat_id=job['chat_id'], provider_id=job['provider_id'] if job['chat_id'] else None,
+    )
+    return outreach_redirect(job['campaign_id'], queued)
+
+
+@router.post('/prospecting/outreach/{job_id}/suggestion')
+async def suggest_outreach_message(request: Request, job_id: UUID, csrf: str = Form(),
+                                   current: str = Form(default='', max_length=3000), user=Depends(require_admin)):
+    check_form(request, user, csrf)
+    async with get_pool().acquire() as conn:
+        job = await outreach_conversation(conn, user, job_id)
+        if not job['can_follow_up']:
+            raise HTTPException(404)
+        timeline = await prospecting_queue.conversation_history(
+            conn, user, job['account_id'], job['campaign_id'], job['profile_slug'], job['chat_id'],
+        )
+    history = [
+        {'kind': item['kind'], 'text': (item['body'] or '')[:1200]} for item in timeline
+        if (item['kind'] == 'incoming' or item['status'] == 'sent')
+        and (not job['chat_id'] or item['chat_id'] == job['chat_id'])
+    ]
+    return await message_suggestion(
+        request, mode='accepted' if job['kind'] == 'invitation' else 'reply',
+        campaign=job, contact=job, current=current.strip(), tone=job['tone'],
+        signature=(job['signature'] or '') if job['kind'] == 'invitation' else '', history=history[-8:],
+    )
 
 
 @router.post('/prospecting/outreach/control')
@@ -1096,14 +1303,16 @@ async def save_outreach_settings(request: Request, csrf: str = Form(),
     return RedirectResponse(f'{PAGE}/settings?result=outreach_saved', status_code=303)
 
 
-async def send_to_profile(account_id, slug, message, *, receipt=None, allow_provider=None):
-    if unipile.is_opaque_linkedin_id(slug):
-        return 'failed', 'invalid_profile', None
-    try:
-        profile = await unipile.get_profile(account_id, slug)
-    except unipile.UnipileError as exc:
-        return 'failed', 'profile_lookup', exc.status
-    provider_id = unipile.linkedin_provider_id(profile)
+async def send_to_profile(account_id, slug, message, *, receipt=None, allow_provider=None,
+                          chat_id=None, provider_id=None):
+    if not chat_id:
+        if unipile.is_opaque_linkedin_id(slug):
+            return 'failed', 'invalid_profile', None
+        try:
+            profile = await unipile.get_profile(account_id, slug)
+        except unipile.UnipileError as exc:
+            return 'failed', 'profile_lookup', exc.status
+        provider_id = unipile.linkedin_provider_id(profile)
     if not provider_id:
         return 'failed', 'invalid_profile', None
     if receipt is not None:
@@ -1111,7 +1320,7 @@ async def send_to_profile(account_id, slug, message, *, receipt=None, allow_prov
     if allow_provider and not await allow_provider(provider_id):
         return 'skipped', 'message_exists', None
     try:
-        sent = await unipile.send_message(account_id, provider_id, message)
+        sent = await unipile.send_message(account_id, provider_id, message, chat_id=chat_id)
     except unipile.UnipileError as exc:
         status = 'failed' if exc.status in (400, 401, 403, 404, 409, 422, 429) else 'unknown'
         reason = {
@@ -1124,6 +1333,14 @@ async def send_to_profile(account_id, slug, message, *, receipt=None, allow_prov
             'api/insufficient_permissions': 'unipile_permissions',
         }.get(exc.error_type, 'send_request')
         return status, reason, exc.status
-    if receipt is not None and isinstance(sent.get('chat_id'), str):
-        receipt['chat_id'] = sent['chat_id']
-    return ('sent', None, None) if sent.get('message_id') else ('unknown', 'missing_confirmation', None)
+    message_ids = sent.get('message_id')
+    if isinstance(message_ids, str):
+        message_ids = [message_ids]
+    elif not isinstance(message_ids, list):
+        message_ids = []
+    ids = [value for value in message_ids if isinstance(value, str) and 0 < len(value) <= 512 and '\x00' not in value]
+    if receipt is not None:
+        if isinstance(sent.get('chat_id'), str) and not chat_id:
+            receipt['chat_id'] = sent['chat_id']
+        receipt['message_ids'] = ids
+    return ('sent', None, None) if ids else ('unknown', 'missing_confirmation', None)

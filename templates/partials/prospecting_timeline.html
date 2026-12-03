@@ -1,0 +1,20 @@
+{% if timeline %}
+<ol class="prospectingTimeline">
+  {% for item in timeline|reverse %}
+  <li class="prospectingTimelineEntry">
+    <div class="prospectingTimelineMeta">
+      <strong>{{ t('prospecting.outreach.incoming' if item.kind == 'incoming' else 'prospecting.outreach.' ~ item.kind) }}</strong>
+      {% if item.status %}<span>{{ t('prospecting.outreach.status.' ~ item.status) }}</span>{% endif %}
+      {% if item.accepted_at %}<span>{{ t('prospecting.outreach.accepted') }}</span>{% endif %}
+      {% if item.read_at %}<span>{{ t('prospecting.outreach.read') }}</span>{% endif %}
+      <time datetime="{{ item.occurred_at.isoformat() }}">{{ item.occurred_at.strftime('%Y-%m-%d %H:%M UTC') }}</time>
+    </div>
+    {% if item.body %}<p class="prospectingOutreachText" dir="auto">{{ item.body }}</p>
+    {% elif item.kind == 'incoming' %}<p>{{ t('prospecting.outreach.reply_text_unavailable') }}</p>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<p>{{ t('prospecting.profile_history_empty') }}</p>
+{% endif %}

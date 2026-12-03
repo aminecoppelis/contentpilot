@@ -45,12 +45,12 @@ async def claim_outreach():
             WHERE account_id=$1 AND started_at > now() - interval '1 minute')''', job['account_id'])
         if busy:
             return None
-        if job['campaign_id'] and not await conn.fetchval('''SELECT EXISTS (SELECT 1
+        if job['campaign_id'] and not job['chat_id'] and not await conn.fetchval('''SELECT EXISTS (SELECT 1
             FROM public.linkedin_prospecting_contacts WHERE campaign_id=$1 AND profile_slug=$2
             AND added_at IS NOT NULL AND ignored_at IS NULL)''', job['campaign_id'], job['profile_slug']):
             await conn.execute("UPDATE public.linkedin_outreach_jobs SET status='skipped', updated_at=now() WHERE id=$1", job['id'])
             return None
-        if job['kind'] == 'message':
+        if job['kind'] == 'message' and not job['chat_id']:
             reserved = await conn.fetchval('''INSERT INTO public.linkedin_prospecting_messages
                 (submission_id,user_id,workspace_id,profile_slug,status,campaign_id)
                 VALUES ($1,$2,$3,$4,'pending',$5) ON CONFLICT DO NOTHING RETURNING submission_id''',
@@ -85,7 +85,10 @@ async def deliver_outreach(job, receipt):
                         AND other.id<>j.id AND other.status IN ('sent','unknown'))
                     RETURNING j.id''', job['id'], provider_id)
                 return claimed is not None
-        return await prospecting.send_to_profile(account, slug, body, receipt=receipt, allow_provider=allow_provider)
+        return await prospecting.send_to_profile(
+            account, slug, body, receipt=receipt, allow_provider=allow_provider,
+            chat_id=job['chat_id'], provider_id=job['provider_id'],
+        )
     try:
         status = await prospecting.process_invitation(account, job['campaign_id'], slug, body, False, receipt=receipt)
     except unipile.UnipileError:
@@ -116,10 +119,12 @@ async def run_outreach_cycle():
         await conn.fetchval('''SELECT unipile_account_id FROM public.linkedin_prospecting_accounts
             WHERE unipile_account_id=$1 FOR UPDATE''', job['account_id'])
         updated = await conn.fetchval('''UPDATE public.linkedin_outreach_jobs
-            SET status=$2, reason=$3, upstream_status=$4, provider_id=$5, chat_id=$6, updated_at=now()
+            SET status=$2, reason=$3, upstream_status=$4, provider_id=coalesce($5,provider_id),
+              chat_id=coalesce($6,chat_id), message_ids=$7, updated_at=now()
             WHERE id=$1 AND status='sending' RETURNING id''',
-            job['id'], status, reason, upstream_status, receipt.get('provider_id'), receipt.get('chat_id'))
-        if updated and job['kind'] == 'message':
+            job['id'], status, reason, upstream_status, receipt.get('provider_id'), receipt.get('chat_id'),
+            receipt.get('message_ids', []))
+        if updated and job['kind'] == 'message' and not job['chat_id']:
             await conn.execute('''UPDATE public.linkedin_prospecting_messages
                 SET status=$2, failure_reason=$3, upstream_status=$4
                 WHERE submission_id=$1 AND status='pending' ''',

@@ -185,9 +185,14 @@ def linkedin_photo(profile: dict) -> str:
     return ''
 
 
-async def send_message(account_id: str, provider_id: str, message: str) -> dict:
+async def send_message(account_id: str, provider_id: str, message: str, *, chat_id: str | None = None) -> dict:
     v2 = uses_v2()
     try:
+        if chat_id:
+            path = f'chats/{quote(chat_id, safe="")}/messages'
+            if v2:
+                return await request('POST', f'{account_id}/{path}/send', json={'text': message})
+            return await request('POST', path, files={'text': (None, message)})
         if v2:
             return await request('POST', f'{account_id}/inboxes/CLASSIC_PRIMARY/chats/send',
                                  json={'users_ids': provider_id, 'text': message})
