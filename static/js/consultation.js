@@ -353,7 +353,7 @@
     if(VIEW.readOnly)return '<div class="mediaHeader"><span class="mediaLabel">'+window.t('js.media')+'</span></div>';
     return '<div class="mediaHeader"><span class="mediaLabel">'+window.t('js.media')+'</span><div class="mediaHeaderActions">'+
       '<button type="button" class="mediaBtn" id="media-btn-inline-'+i+'" data-media-index="'+i+'" onclick="return window.openMediaModal('+i+')">'+window.t('js.media.generate')+'</button>'+
-      '<button type="button" class="mediaDownload" onclick="window.openPixabay('+i+')">Photos Pixabay</button>'+
+      '<button type="button" class="mediaDownload" onclick="window.openPixabay('+i+')">Pixabay</button>'+
       '<button type="button" class="mediaDownload" onclick="importMedia('+i+')">'+window.t('js.media.import')+'</button></div></div>';
   }
   function mediaCollapsedHtml(i,count){
@@ -678,7 +678,7 @@
     input.click();return false;
   };
 
-  var pixabayState={idea:null,page:1,total:0,query:'',selected:new Set(),busy:false};
+  var pixabayState={idea:null,page:1,total:0,query:'',mediaType:'image',orientation:'all',selected:new Set(),busy:false};
   function pixabayStatus(message,error){var el=document.getElementById('pixabayStatus');el.textContent=message;el.className=error?'error':'';}
   function syncPixabaySuggestions(){
     var value=' '+document.getElementById('pixabayQuery').value.trim().replace(/\s+/g,' ').toLocaleLowerCase()+' ';
@@ -692,6 +692,8 @@
     document.getElementById('pixabayNext').disabled=state.busy||state.page*12>=state.total;
     document.getElementById('pixabayImportBtn').disabled=state.busy||!state.selected.size;
     document.getElementById('pixabaySearchBtn').disabled=state.busy;
+    document.getElementById('pixabayMediaType').disabled=state.busy;
+    document.getElementById('pixabayOrientation').disabled=state.busy;
     document.querySelectorAll('#pixabaySuggestions button').forEach(function(button){button.disabled=state.busy;});
     document.querySelectorAll('#pixabayResults input').forEach(function(input){input.disabled=state.busy;});
   }
@@ -700,7 +702,7 @@
     pixabayState.idea=i;pixabayState.selected.clear();pixabayState.page=1;pixabayState.total=0;
     document.getElementById('pixabayResults').replaceChildren();document.getElementById('pixabayPage').textContent='';
     document.getElementById('pixabayQuery').value='';document.getElementById('pixabaySuggestions').replaceChildren();
-    pixabayStatus('Analyse du sujet du post pour trouver des photos adaptées…');syncPixabayButtons();
+    pixabayStatus('Analyse du sujet du post…');syncPixabayButtons();
     document.getElementById('pixabayModal').classList.add('isVisible');document.getElementById('pixabayQuery').focus();
     pixabayState.busy=true;syncPixabayButtons();
     try{
@@ -718,7 +720,7 @@
           }else{value=(value+' '+query).trim();}
           if(value.length>100){pixabayStatus('La recherche est limitée à 100 caractères. Retirez une suggestion avant d’en ajouter une autre.',true);return;}
           input.value=value;syncPixabaySuggestions();
-          pixabayStatus('Vous pouvez combiner plusieurs suggestions. Cliquez sur Rechercher pour actualiser les photos.');
+          pixabayStatus('Vous pouvez combiner plusieurs suggestions. Cliquez sur Rechercher pour actualiser les résultats.');
         };
         document.getElementById('pixabaySuggestions').append(button);
       });
@@ -733,52 +735,79 @@
     document.getElementById('pixabayModal').classList.remove('isVisible');
     var trigger=document.querySelector('#media-slot-'+pixabayState.idea+' [onclick*="openPixabay"]');if(trigger)trigger.focus();return false;
   };
-  async function searchPixabay(page){
+  async function searchPixabay(page,paginating){
     if(pixabayState.busy)return;
-    var query=page===1?document.getElementById('pixabayQuery').value.trim():pixabayState.query;if(!query)return;
+    var query=paginating?pixabayState.query:document.getElementById('pixabayQuery').value.trim();
+    var mediaType=paginating?pixabayState.mediaType:document.getElementById('pixabayMediaType').value;
+    var orientation=mediaType==='video'?'all':(paginating?pixabayState.orientation:document.getElementById('pixabayOrientation').value);
+    if(query!==pixabayState.query||mediaType!==pixabayState.mediaType||orientation!==pixabayState.orientation){
+      pixabayState.selected.clear();pixabayState.page=1;pixabayState.total=0;
+      document.getElementById('pixabayResults').replaceChildren();
+      document.getElementById('pixabayPage').textContent='';
+    }
+    if(!query){syncPixabayButtons();return;}
     pixabayState.busy=true;syncPixabayButtons();pixabayStatus('Recherche en cours…');
     try{
-      var r=await fetch(WEBHOOK_BASE+'/media/pixabay?q='+encodeURIComponent(query)+'&page='+page);
+      var params=new URLSearchParams({q:query,page:page,media_type:mediaType,orientation:orientation});
+      var r=await fetch(WEBHOOK_BASE+'/media/pixabay?'+params);
       var d=await r.json().catch(function(){return {};});if(!r.ok||d.success===false)throw new Error(d.message||'Recherche impossible.');
-      if(query!==pixabayState.query)pixabayState.selected.clear();
       pixabayState.query=query;pixabayState.page=page;pixabayState.total=d.data.total;
+      pixabayState.mediaType=mediaType;pixabayState.orientation=orientation;
       var results=document.getElementById('pixabayResults');results.replaceChildren();
-      d.data.photos.forEach(function(photo){
+      var isVideo=mediaType==='video',items=isVideo?d.data.videos:d.data.photos;
+      items.forEach(function(photo){
         var card=document.createElement('div');card.className='pixabayPhoto';
-        var label=document.createElement('label'),image=document.createElement('img');image.src=photo.preview;image.alt=photo.tags;image.loading='lazy';
+        var label=document.createElement('label');
+        if(isVideo){
+          var video=document.createElement('video');video.poster=photo.preview;video.src=photo.video_url;
+          video.controls=true;video.preload='none';video.playsInline=true;video.setAttribute('aria-label',photo.tags||'Vidéo Pixabay');card.append(video);
+        }else{
+          var image=document.createElement('img');image.src=photo.preview;image.alt=photo.tags;image.loading='lazy';label.append(image);
+        }
         var text=document.createElement('span'),check=document.createElement('input');check.type='checkbox';check.dataset.photoId=photo.id;check.checked=pixabayState.selected.has(photo.id);
         check.addEventListener('change',function(){if(check.checked)pixabayState.selected.add(photo.id);else pixabayState.selected.delete(photo.id);syncPixabayButtons();});
-        text.append(check,document.createTextNode('Choisir cette photo'));label.append(image,text);
+        var choice=isVideo?'Choisir cette vidéo':'Choisir cette photo';
+        if(isVideo&&photo.duration)choice+=' · '+photo.duration+' s';
+        text.append(check,document.createTextNode(choice));label.append(text);
         var credit=document.createElement('a');credit.href=photo.page_url;credit.target='_blank';credit.rel='noopener noreferrer';credit.textContent=photo.author+' · Pixabay';
         card.append(label,credit);results.append(card);
       });
       document.getElementById('pixabayPage').textContent='Page '+page;
-      pixabayStatus(d.data.photos.length?'Sélectionnez une ou plusieurs photos.':'Aucune photo trouvée. Essayez d’autres mots-clés.');
+      pixabayStatus(items.length?'Sélectionnez les médias à ajouter.':'Aucun résultat. Essayez d’autres mots-clés ou filtres.');
     }catch(e){pixabayStatus(e.message||'Recherche impossible.',true);}
     finally{pixabayState.busy=false;syncPixabayButtons();}
   }
   var pixabayForm=document.getElementById('pixabaySearchForm');
   if(pixabayForm){
+    document.getElementById('pixabayMediaType').addEventListener('change',function(){
+      var video=this.value==='video';
+      document.getElementById('pixabayOrientationLabel').hidden=video;
+      document.getElementById('pixabayOrientation').hidden=video;
+      searchPixabay(1);
+    });
+    document.getElementById('pixabayOrientation').addEventListener('change',function(){searchPixabay(1);});
     document.getElementById('pixabayQuery').addEventListener('input',syncPixabaySuggestions);
     pixabayForm.addEventListener('submit',function(e){e.preventDefault();searchPixabay(1);});
-    document.getElementById('pixabayPrev').onclick=function(){searchPixabay(pixabayState.page-1);};
-    document.getElementById('pixabayNext').onclick=function(){searchPixabay(pixabayState.page+1);};
+    document.getElementById('pixabayPrev').onclick=function(){searchPixabay(pixabayState.page-1,true);};
+    document.getElementById('pixabayNext').onclick=function(){searchPixabay(pixabayState.page+1,true);};
     document.getElementById('pixabayImportBtn').onclick=async function(){
       if(pixabayState.busy||!pixabayState.selected.size)return;
       var i=pixabayState.idea,ids=Array.from(pixabayState.selected),count=0,errors=[];
       pixabayState.busy=true;syncPixabayButtons();
       try{
-        for(var id of ids){
-          pixabayStatus('Import de la photo '+(count+1)+' / '+ids.length+'…');
+        for(var [index,id] of ids.entries()){
+          pixabayStatus('Import du média '+(index+1)+' / '+ids.length+'…');
           try{
-            var r=await fetch(WEBHOOK_BASE+'/media/pixabay/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idea_id:ideaAt(i).idea_id,image_id:id})});
+            var payload={idea_id:ideaAt(i).idea_id,media_type:pixabayState.mediaType};
+            payload[pixabayState.mediaType==='video'?'video_id':'image_id']=id;
+            var r=await fetch(WEBHOOK_BASE+'/media/pixabay/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
             var d=await r.json().catch(function(){return {};});if(!r.ok||d.success===false)throw new Error(d.message||'Import impossible.');
             count++;pixabayState.selected.delete(id);
           }catch(e){errors.push(e.message||'Import impossible.');}
         }
         if(count)await window.loadIdeaMedia(i,1,null);
         document.querySelectorAll('#pixabayResults input').forEach(function(input){input.checked=pixabayState.selected.has(Number(input.dataset.photoId));});
-        pixabayStatus(count+' photo(s) ajoutée(s).'+(errors.length?' '+errors.join(' '):' Choisissez le média à publier dans la galerie.'),errors.length>0);
+        pixabayStatus(count+' média(s) ajouté(s).'+(errors.length?' '+errors.join(' '):' Choisissez le média à publier dans la galerie.'),errors.length>0);
       }finally{pixabayState.busy=false;syncPixabayButtons();}
     };
   }

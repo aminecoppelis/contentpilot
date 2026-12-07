@@ -98,10 +98,45 @@ class PixabayRouteTests(unittest.TestCase):
         analyze.assert_not_awaited()
 
     def test_search_returns_photo_choices(self):
-        with patch.object(pixabay, 'photos', new=AsyncMock(return_value={'totalHits': 1, 'hits': [HIT]})):
-            response = self.client.get('/app/media/pixabay?q=nature')
+        with patch.object(pixabay, 'photos', new=AsyncMock(return_value={'totalHits': 1, 'hits': [HIT]})) as photos:
+            response = self.client.get('/app/media/pixabay?q=nature&orientation=vertical')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['data']['photos'][0]['id'], 42)
+        photos.assert_awaited_once_with(query='nature', page=1, orientation='vertical')
+
+    def test_video_search_and_import(self):
+        cdn = 'https://cdn.pixabay.com/video/'
+        hit = dict(HIT, pageURL='https://pixabay.com/videos/id-42/', duration=12, videos={
+            'small': {'url': cdn + 'small.mp4', 'thumbnail': cdn + 'poster.jpg'},
+            'medium': {'url': cdn + 'medium.mp4'},
+        })
+        data = {'totalHits': 1, 'hits': [hit]}
+        conn = AsyncMock()
+        pool = MagicMock()
+        pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
+        mp4 = b'\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp42'
+        download = MagicMock()
+        download.__aenter__ = AsyncMock(return_value=httpx.Response(
+            200, content=mp4, request=httpx.Request('GET', cdn + 'medium.mp4')))
+        download.__aexit__ = AsyncMock(return_value=False)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(pixabay, 'videos', new=AsyncMock(return_value=data)) as videos, \
+                patch('app.routers.media._idea_exists', new=AsyncMock(return_value=True)), \
+                patch('app.routers.media.get_pool', return_value=pool), \
+                patch('app.services.media_storage.media_dir', return_value=Path(directory)), \
+                patch.object(httpx.AsyncClient, 'stream', return_value=download) as stream:
+            search = self.client.get('/app/media/pixabay?q=nature&media_type=video')
+            self.assertEqual(search.status_code, 200)
+            self.assertEqual(search.json()['data']['videos'][0]['video_url'], cdn + 'small.mp4')
+            result = self.client.post('/app/media/pixabay/import', json={
+                'idea_id': '11111111-1111-1111-1111-111111111111', 'media_type': 'video', 'video_id': 42,
+            })
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()['data']['media_type'], 'video')
+            self.assertEqual(next(Path(directory).glob('*.mp4')).read_bytes(), mp4)
+        self.assertEqual(videos.await_args.kwargs, {'video_id': 42})
+        stream.assert_called_once_with('GET', cdn + 'medium.mp4')
+        self.assertEqual(json.loads(conn.execute.await_args.args[-1])['pixabay_id'], 42)
 
     def test_empty_search_is_rejected(self):
         self.assertEqual(self.client.get('/app/media/pixabay?q=').status_code, 422)

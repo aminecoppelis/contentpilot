@@ -11,6 +11,8 @@ import base64
 import json
 import re
 from io import BytesIO
+from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
@@ -59,10 +61,16 @@ async def pixabay_post_keywords(payload: dict = Body(...), user=Depends(require_
 
 @router.get("/media/pixabay")
 async def search_pixabay(q: str = Query(..., min_length=1, max_length=100),
-                         page: int = Query(1, ge=1, le=42), user=Depends(require_auth)):
+                         page: int = Query(1, ge=1, le=42),
+                         media_type: Literal["image", "video"] = "image",
+                         orientation: Literal["all", "horizontal", "vertical"] = "all",
+                         user=Depends(require_auth)):
     from app.services import pixabay
     try:
-        data = pixabay.search_results(await pixabay.photos(query=q, page=page))
+        if media_type == "video":
+            data = pixabay.video_results(await pixabay.videos(query=q, page=page))
+        else:
+            data = pixabay.search_results(await pixabay.photos(query=q, page=page, orientation=orientation))
         return JSONResponse({"success": True, "data": data})
     except ValueError as exc:
         return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
@@ -72,23 +80,34 @@ async def search_pixabay(q: str = Query(..., min_length=1, max_length=100),
 async def import_pixabay(payload: dict = Body(...), user=Depends(require_auth)):
     from app.services import pixabay
     idea_id = str(payload.get("idea_id") or "")
+    media_type = payload.get("media_type", "image")
     try:
         UUID(idea_id)
-        image_id = int(payload.get("image_id") or 0)
-        if image_id <= 0:
+        media_id_key = "video_id" if media_type == "video" else "image_id"
+        pixabay_id = int(payload.get(media_id_key) or 0)
+        if media_type not in ("image", "video") or pixabay_id <= 0:
             raise ValueError
     except (TypeError, ValueError):
-        return JSONResponse({"success": False, "message": "Photo ou post invalide."}, status_code=422)
+        return JSONResponse({"success": False, "message": "Média ou post invalide."}, status_code=422)
     if not await _idea_exists(idea_id, user.active_workspace_id):
         return JSONResponse({"success": False, "message": "Idée introuvable."}, status_code=404)
     try:
-        data = await pixabay.photos(image_id=image_id)
-        hit = next((h for h in data.get("hits", []) if h["id"] == image_id), None)
+        data = (await pixabay.videos(video_id=pixabay_id) if media_type == "video"
+                else await pixabay.photos(image_id=pixabay_id))
+        hit = next((h for h in data.get("hits", []) if h["id"] == pixabay_id), None)
         if not hit:
-            raise ValueError("Photo introuvable sur Pixabay.")
-        url = pixabay.photo_url(hit.get("largeImageURL") or hit["webformatURL"])
+            raise ValueError("Média introuvable sur Pixabay.")
+        if media_type == "video":
+            rendition = hit.get("videos", {}).get("medium", {})
+            url = pixabay.photo_url(rendition.get("url") or "")
+        else:
+            url = pixabay.photo_url(hit.get("largeImageURL") or hit.get("webformatURL") or "")
     except ValueError as exc:
         return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
+    metadata = json.dumps({"provider": "pixabay", "pixabay_id": pixabay_id,
+                           "author": hit.get("user", ""), "source_page": hit.get("pageURL", "")})
+    if media_type == "video":
+        return await _import_pixabay_video(idea_id, user.active_workspace_id, url, metadata)
     result = await post_ideas_media_import({"idea_id": idea_id, "image_url": url}, user)
     if result.status_code == 200:
         media_id = json.loads(result.body)["data"]["media_id"]
@@ -96,11 +115,43 @@ async def import_pixabay(payload: dict = Body(...), user=Depends(require_auth)):
             await conn.execute(
                 "UPDATE public.post_media SET metadata=COALESCE(metadata,'{}'::jsonb) || $2::jsonb "
                 "WHERE id=$1::uuid AND workspace_id=$3::uuid",
-                media_id, json.dumps({"provider": "pixabay", "pixabay_id": image_id,
-                                     "author": hit.get("user", ""), "source_page": hit.get("pageURL", "")}),
+                media_id, metadata,
                 user.active_workspace_id,
             )
     return result
+
+
+async def _import_pixabay_video(idea_id: str, workspace_id: str, url: str, metadata: str):
+    media_id = str(uuid4())
+    try:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+            async with client.stream("GET", url) as response:
+                response.raise_for_status()
+                chunks = response.aiter_bytes(chunk_size=64 * 1024)
+                head = await anext(chunks, b"")
+                if head[4:8] != b"ftyp" or _uploaded_media_format(head)[1] != ".mp4":
+                    raise ValueError("Pixabay n’a pas retourné une vidéo MP4 valide.")
+                file_path, file_name, size_bytes = await _store_video_chunks(media_id, head, ".mp4", chunks)
+    except ValueError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
+    except httpx.HTTPError:
+        return JSONResponse({"success": False, "message": "Téléchargement Pixabay indisponible."}, status_code=502)
+    public_url = _public_url(file_name)
+    try:
+        async with get_pool().acquire() as conn:
+            await conn.execute(
+                """INSERT INTO public.post_media
+                   (id, idea_id, workspace_id, media_type, source, status, generation_status,
+                    file_path, file_name, public_url, mime_type, size_bytes, metadata)
+                   VALUES ($1::uuid,$2::uuid,$3::uuid,'video','imported','ready','done',
+                           $4,$5,$6,'video/mp4',$7,$8::jsonb)""",
+                media_id, idea_id, workspace_id, file_path, file_name, public_url, size_bytes, metadata,
+            )
+    except BaseException:
+        Path(file_path).unlink(missing_ok=True)
+        raise
+    return JSONResponse({"success": True, "data": {"media_id": media_id, "url": public_url,
+                         "media_type": "video", "status": "ready"}})
 
 
 async def _idea_exists(idea_id: str, workspace_id: str) -> bool:
@@ -498,22 +549,31 @@ MAX_IMAGE_UPLOAD = 20 * 1024 * 1024
 
 
 async def _store_uploaded_video(file, media_id, head, suffix):
+    async def chunks():
+        while chunk := await file.read(1024 * 1024):
+            yield chunk
+
+    return await _store_video_chunks(media_id, head, suffix, chunks())
+
+
+async def _store_video_chunks(media_id, head, suffix, chunks):
     """Stream large videos to disk with bounded memory and cleanup on failure."""
     from app.config import get_settings
     from app.services.media_storage import media_dir
     destination = media_dir() / (media_id + suffix)
     temporary = destination.with_suffix(suffix + '.upload')
     limit = get_settings().media_video_upload_max_bytes
-    size = 0
+    size = len(head)
     try:
         with temporary.open('xb') as output:
-            chunk = head
-            while chunk:
+            if size > limit:
+                raise ValueError(f'Vidéo trop volumineuse ({limit // (1024 * 1024)} Mo maximum).')
+            output.write(head)
+            async for chunk in chunks:
                 size += len(chunk)
                 if size > limit:
                     raise ValueError(f'Vidéo trop volumineuse ({limit // (1024 * 1024)} Mo maximum).')
                 output.write(chunk)
-                chunk = await file.read(1024 * 1024)
         temporary.replace(destination)
     except BaseException:
         temporary.unlink(missing_ok=True)

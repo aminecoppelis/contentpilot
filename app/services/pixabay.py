@@ -1,4 +1,4 @@
-"""Pixabay photo search with a persistent 24-hour response cache."""
+"""Pixabay media search with a persistent 24-hour response cache."""
 from __future__ import annotations
 
 import asyncio
@@ -60,16 +60,28 @@ def photo_url(value: str) -> str:
     return value
 
 
-async def photos(*, query: str = "", page: int = 1, image_id: int | None = None) -> dict:
+async def photos(*, query: str = "", page: int = 1, image_id: int | None = None,
+                 orientation: str = "all") -> dict:
+    params = {"image_type": "photo"}
+    if image_id is None and orientation != "all":
+        params["orientation"] = orientation
+    return await _search("", params, query, page, image_id)
+
+
+async def videos(*, query: str = "", page: int = 1, video_id: int | None = None) -> dict:
+    return await _search("videos/", {}, query, page, video_id)
+
+
+async def _search(endpoint: str, filters: dict, query: str, page: int, media_id: int | None) -> dict:
     key = get_settings().pixabay_api_key.strip()
     if not key:
         raise ValueError("La recherche nécessite une clé Pixabay gratuite. Renseignez PIXABAY_API_KEY sur le serveur.")
-    params = {"key": key, "image_type": "photo", "safesearch": "true", "lang": "fr", "per_page": 12}
-    if image_id is not None:
-        params["id"] = image_id
+    params = {"key": key, "safesearch": "true", "lang": "fr", "per_page": 12, **filters}
+    if media_id is not None:
+        params["id"] = media_id
     else:
         params.update(q=query.strip()[:100], page=page)
-    digest = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([endpoint, params], sort_keys=True).encode()).hexdigest()
     path = CACHE_DIR / f"{digest}.json"
     async with _lock:
         if path.exists() and time.time() - path.stat().st_mtime < 86400:
@@ -79,7 +91,7 @@ async def photos(*, query: str = "", page: int = 1, image_id: int | None = None)
                 pass
         try:
             async with httpx.AsyncClient(timeout=20) as client:
-                response = await client.get("https://pixabay.com/api/", params=params)
+                response = await client.get(f"https://pixabay.com/api/{endpoint}", params=params)
                 if response.status_code == 429:
                     raise ValueError("La limite Pixabay est atteinte. Réessayez plus tard.")
                 response.raise_for_status()
@@ -106,3 +118,18 @@ def search_results(data: dict) -> dict:
          "page_url": photo_url(hit["pageURL"])}
         for hit in data.get("hits", [])
     ]}
+
+
+def video_results(data: dict) -> dict:
+    videos = []
+    for hit in data.get("hits", []):
+        rendition = hit.get("videos", {}).get("small", {})
+        if not rendition.get("url") or not rendition.get("thumbnail"):
+            continue
+        videos.append({
+            "id": hit["id"], "preview": photo_url(rendition["thumbnail"]),
+            "video_url": photo_url(rendition["url"]), "duration": hit.get("duration"),
+            "tags": hit.get("tags", ""), "author": hit.get("user", ""),
+            "page_url": photo_url(hit["pageURL"]),
+        })
+    return {"total": min(int(data.get("totalHits", 0)), 500), "videos": videos}
