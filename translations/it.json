@@ -1,4 +1,11 @@
 {
+  "prospecting.prepare.invitation": "Verifica l’invito",
+  "prospecting.prepare.message": "Verifica il messaggio",
+  "prospecting.linkedin_profile": "Profilo LinkedIn",
+  "prospecting.save_message": "Salva il messaggio",
+  "prospecting.add_one": "Aggiungi",
+  "prospecting.ignore": "Ignora",
+  "prospecting.restore": "Ripristina",
   "prospecting.result.too_many_profiles": "Seleziona al massimo {count} profili per invio.",
   "prospecting.outreach.todo": "Da gestire",
   "prospecting.outreach.all": "Tutti gli invii",

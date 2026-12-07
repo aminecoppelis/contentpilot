@@ -1,4 +1,11 @@
 {
+  "prospecting.prepare.invitation": "Проверить приглашение",
+  "prospecting.prepare.message": "Проверить сообщение",
+  "prospecting.linkedin_profile": "Профиль LinkedIn",
+  "prospecting.save_message": "Сохранить сообщение",
+  "prospecting.add_one": "Добавить",
+  "prospecting.ignore": "Игнорировать",
+  "prospecting.restore": "Восстановить",
   "prospecting.result.too_many_profiles": "Выберите не более {count} профилей за одну отправку.",
   "prospecting.outreach.todo": "Требуют действий",
   "prospecting.outreach.all": "Все отправления",

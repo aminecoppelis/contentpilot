@@ -125,7 +125,7 @@
           <div data-grid-width="150" data-grid-hidden>{{ t('prospecting.industry') }}</div>
           <div data-grid-width="135" data-grid-hidden {% if added %}data-grid-sort="Descending"{% endif %}>{{ t('prospecting.date_added' if added else 'prospecting.date_found') }}</div>
           <div data-grid-no-filter data-grid-no-sort data-grid-no-search data-grid-width="260">{{ t('prospecting.personalized_message') }}</div>
-          <div data-grid-action data-grid-width="180">{{ t('common.actions') }}</div>
+          <div data-grid-action data-grid-width="112">{{ t('common.actions') }}</div>
         </div>
         <div data-grid-rows>
           {% for contact in rows %}
@@ -133,6 +133,8 @@
           {% set status_label = t('prospecting.ignored') if ignored else (message_status if added or contact.draft_message else t('prospecting.suggestions')) %}
           {% set relation_label = t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) %}
           {% set sort_date = (contact.added_at or contact.discovered_at) if added else (contact.discovered_at or contact.added_at) %}
+          {% set opaque = is_opaque_linkedin_id(contact.profile_slug) %}
+          {% set menu_id = 'prospect-actions-' ~ loop.index %}
           <div data-prospect-row>
             <div><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}"></div>
             <div data-grid-value="{{ contact.display_name }} {{ contact.headline }} {{ contact.company|default('') }}">
@@ -143,12 +145,8 @@
                   <img src="{{ contact.photo_url or photo_endpoint }}" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer" data-prospecting-avatar data-photo-fallback="{{ photo_endpoint }}">
                 </span>
                 <div>
-                  {% if is_opaque_linkedin_id(contact.profile_slug) %}
-                  <span>{{ contact.display_name }}</span>
-                  <small>{{ t('prospecting.delivery_reason.invalid_profile') }}</small>
-                  {% else %}
-                  <a href="https://www.linkedin.com/in/{{ contact.profile_slug|urlencode }}" target="_blank" rel="noopener noreferrer">{{ contact.display_name }}</a>
-                  {% endif %}
+                  <a class="prospectingName" href="{{ endpoint }}/prospects/{{ contact.profile_slug|urlencode }}">{{ contact.display_name }}</a>
+                  {% if opaque %}<small>{{ t('prospecting.delivery_reason.invalid_profile') }}</small>{% endif %}
                   <div>{{ contact.headline }}</div>
                   {% if contact.company %}<div>{{ contact.company }}</div>{% endif %}
                   <small>{{ contact.location }}{% if contact.industry %} · {{ contact.industry }}{% endif %}</small>
@@ -172,20 +170,41 @@
                 {% endif %}
               </div>
             </div>
-            <div><div class="prospectingRowActions">
-              <a class="btn secondary tiny" href="{{ endpoint }}/prospects/{{ contact.profile_slug|urlencode }}">{{ t('prospecting.view_prospect') }}</a>
-              {% if not locked %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/save-message">{{ t('prospecting.save_message') }}</button>{% endif %}
-              {% if not added and not ignored %}<button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.add_one') }}</button>{% endif %}
-              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/ignore{{ '?restore=true' if ignored else '' }}">{{ t('prospecting.restore' if ignored else 'prospecting.ignore') }}</button>
-              {% if added and account and configured %}
-              {% if contact.invitation_status in [none, 'failed'] %}
-              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="/app/prospecting/campaigns/{{ campaign.id }}/invitations">{{ t('prospecting.prepare.invitation') }}</button>
-              {% endif %}
-              {% if not locked %}
-              <button class="btn secondary tiny" type="submit" name="single" value="{{ contact.profile_slug }}">{{ t('prospecting.prepare.message') }}</button>
-              {% endif %}
-              {% endif %}
-            </div></div>
+            <div>
+              <div class="prospectingRowActions">
+                <button class="prospectingRowTrigger" type="button" popovertarget="{{ menu_id }}"
+                        aria-label="{{ t('common.actions') }} · {{ contact.display_name }}" title="{{ t('common.actions') }}">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
+                  </svg>
+                </button>
+                <div class="prospectingRowMenu" id="{{ menu_id }}" popover data-prospect-menu>
+                  {% if ignored %}
+                  <button type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/ignore?restore=true">{{ t('prospecting.restore') }}</button>
+                  {% else %}
+                    {% if not added %}
+                    <button type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/contacts">{{ t('prospecting.add_one') }}</button>
+                    {% elif account and configured %}
+                      {% if contact.invitation_status in [none, 'failed'] %}
+                      <button type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/invitations">{{ t('prospecting.prepare.invitation') }}</button>
+                      {% endif %}
+                      {% if not locked %}
+                      <button type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/send">{{ t('prospecting.prepare.message') }}</button>
+                      {% endif %}
+                    {% endif %}
+                    {% if not locked %}
+                    <button type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/save-message">{{ t('prospecting.save_message') }}</button>
+                    {% endif %}
+                  {% endif %}
+                  {% if not opaque %}
+                  <a href="https://www.linkedin.com/in/{{ contact.profile_slug|urlencode }}" target="_blank" rel="noopener noreferrer">{{ t('prospecting.linkedin_profile') }}</a>
+                  {% endif %}
+                  {% if not ignored %}
+                  <button class="prospectingRowIgnore" type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/ignore">{{ t('prospecting.ignore') }}</button>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
           </div>
           {% endfor %}
         </div>

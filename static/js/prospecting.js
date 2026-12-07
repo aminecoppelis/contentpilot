@@ -1,4 +1,32 @@
 (() => {
+  const prospectMenus = document.querySelectorAll('[data-prospect-menu]');
+  if (prospectMenus.length && 'showPopover' in HTMLElement.prototype) {
+    prospectMenus.forEach(menu => menu.addEventListener('toggle', event => {
+      if (event.newState !== 'open' || !menu.previousElementSibling) return;
+      const trigger = menu.previousElementSibling;
+      const anchor = trigger.getBoundingClientRect();
+      const { width, height } = menu.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const margin = 8;
+      const gap = 4;
+      const rtl = getComputedStyle(trigger).direction === 'rtl';
+      const left = rtl ? anchor.left : anchor.right - width;
+      const below = anchor.bottom + gap;
+      const above = anchor.top - height - gap;
+      const top = below + height > clientHeight - margin && above >= margin ? above : below;
+      menu.style.left = `${Math.max(margin, Math.min(left, clientWidth - width - margin))}px`;
+      menu.style.top = `${Math.max(margin, Math.min(top, clientHeight - height - margin))}px`;
+    }));
+    const closeMenus = event => {
+      for (const menu of prospectMenus) {
+        if (menu.matches(':popover-open') && !(event.target instanceof Node && menu.contains(event.target))) {
+          menu.hidePopover();
+        }
+      }
+    };
+    window.addEventListener('scroll', closeMenus, true);
+    window.addEventListener('resize', closeMenus);
+  }
   document.addEventListener('click', async event => {
     const button = event.target.closest('[data-message-suggestion]');
     if (!button || button.disabled) return;

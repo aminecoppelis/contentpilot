@@ -1,4 +1,11 @@
 {
+  "prospecting.prepare.invitation": "Einladung prüfen",
+  "prospecting.prepare.message": "Nachricht prüfen",
+  "prospecting.linkedin_profile": "LinkedIn-Profil",
+  "prospecting.save_message": "Nachricht speichern",
+  "prospecting.add_one": "Hinzufügen",
+  "prospecting.ignore": "Ignorieren",
+  "prospecting.restore": "Wiederherstellen",
   "prospecting.result.too_many_profiles": "Wähle höchstens {count} Profile pro Versand aus.",
   "prospecting.outreach.todo": "Zu bearbeiten",
   "prospecting.outreach.all": "Alle Sendungen",

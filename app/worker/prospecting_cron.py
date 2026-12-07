@@ -171,6 +171,13 @@ async def search_campaign(job):
     kept = set()
     max_profiles = job.get('search_max_profiles', 30)
     min_score = job.get('search_min_score')
+    employer = re.fullmatch(r'[^\n,;]+?\s+(?:chez|at)\s+([^\n,;.!?]+)[.!?]?',
+                            job.get('target', '').strip(), re.IGNORECASE)
+    employer_name = employer[1].strip().casefold() if employer else ''
+    employer_headline = re.compile(
+        r'(?:\b(?:chez|at)\b|@)\s*' + re.escape(employer_name) + r'\s*(?=$|[|,;•–—])',
+        re.IGNORECASE,
+    ) if employer_name else None
     terms = [term.strip() for term in re.split(r'[,;\n]+', job.get('search_exclusions', '')) if term.strip()]
     exclusion = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, terms)) + r')(?!\w)', re.IGNORECASE) if terms else None
     for page in range(MAX_PAGES):
@@ -196,9 +203,12 @@ async def search_campaign(job):
                 return
             eligible = [
                 i for i, (_, fields) in enumerate(profiles)
-                if not exclusion or not exclusion.search(' '.join(
+                if (not employer_name
+                    or fields.get('company', '').strip().casefold() == employer_name
+                    or (not fields.get('company', '').strip() and employer_headline.search(fields['headline'])))
+                and (not exclusion or not exclusion.search(' '.join(
                     fields.get(key, '') for key in ('name', 'headline', 'company', 'industry', 'location')
-                ))
+                )))
             ]
             reviewed = True
             try:

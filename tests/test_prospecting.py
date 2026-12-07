@@ -502,6 +502,28 @@ def test_search_criteria_limit_scoring_and_drafting_to_eligible_profiles():
     assert saved['profiles'][-1][-2] == 'Bonjour'
 
 
+def test_search_requires_named_employer_even_without_score_threshold():
+    job = {'id': uuid4(), 'unipile_account_id': 'acc_example', 'search_keywords': 'Chef de projet',
+           'target': 'Chef de projet chez Coppelis', 'search_min_score': None}
+    search = AsyncMock(return_value={'items': [
+        {'public_identifier': 'wrong-company', 'company': {'name': 'Autre société'},
+         'headline': 'Chef de projet chez Coppelis'},
+        {'public_identifier': 'unknown-company', 'headline': 'Gestion de projets'},
+        {'public_identifier': 'matching-company', 'company': {'name': 'COPPELIS'}},
+        {'public_identifier': 'matching-headline', 'headline': 'Chef de projet chez Coppelis | IT'},
+    ]})
+    state = AsyncMock(return_value=True)
+    analysis = AsyncMock(return_value=({}, {}))
+    with patch.object(prospecting_cron, 'set_search_state', state), \
+         patch.object(unipile, 'search_contacts', search), \
+         patch.object(prospecting_cron, 'analyse_contacts', analysis):
+        asyncio.run(prospecting_cron.search_campaign(job))
+
+    expected = {'matching-company', 'matching-headline'}
+    assert {slug for slug, _ in analysis.await_args.args[1]} == expected
+    assert state.await_args_list[-2].kwargs['qualified'] == expected
+
+
 def test_stopped_search_does_not_save_or_analyze_an_inflight_response():
     job = {'id': uuid4(), 'unipile_account_id': 'acc_example', 'search_keywords': 'mairie'}
     search = AsyncMock(return_value={'data': [{'public_identifier': 'contact'}]})
@@ -727,6 +749,9 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert page.status_code == 200
         assert all(label in page.text for label in ('Suggested profiles', 'Campaign contacts', 'Jean Test', 'A personalized opening'))
         assert 'name="message:jean-test"' in page.text
+        assert f'class="prospectingName" href="{base}/prospects/jean-test">Jean Test</a>' in page.text
+        assert page.text.count('popovertarget="prospect-actions-1"') == 1
+        assert f'value="jean-test" formaction="{base}/contacts"' in page.text
         assert 'src="https://media.licdn.com/dms/image/photo"' in page.text
         assert 'name="message:marie-test"' not in page.text
         added = client.post(base + '/contacts', data={**form, 'slugs': 'marie-test', 'message:marie-test': 'Edited when adding'}, follow_redirects=False)
@@ -738,6 +763,9 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert 'data-grid-view="prospecting_contacts"' in contacts_page.text
         assert 'data-grid-hidden data-grid-sort="Descending">Date added' in contacts_page.text
         assert 'class="prospectingTable"' not in contacts_page.text
+        assert 'id="prospect-actions-1" popover data-prospect-menu' in contacts_page.text
+        assert f'value="marie-test" formaction="{base}/send"' in contacts_page.text
+        assert 'href="https://www.linkedin.com/in/marie-test"' in contacts_page.text
         message = {**form, 'submission_id': str(uuid4()), 'message:jean-test': 'Hello Jean', 'message:marie-test': 'Hello Marie'}
         rejected = client.post(base + '/send', data={**message, 'slugs': 'jean-test'}, follow_redirects=False)
         assert 'result=pick_contacts' in rejected.headers['location']

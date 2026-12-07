@@ -1,4 +1,11 @@
 {
+  "prospecting.prepare.invitation": "مراجعة الدعوة",
+  "prospecting.prepare.message": "مراجعة الرسالة",
+  "prospecting.linkedin_profile": "الملف الشخصي على LinkedIn",
+  "prospecting.save_message": "حفظ الرسالة",
+  "prospecting.add_one": "إضافة",
+  "prospecting.ignore": "تجاهل",
+  "prospecting.restore": "استعادة",
   "prospecting.result.too_many_profiles": "اختر {count} ملفات شخصية كحد أقصى لكل عملية إرسال.",
   "prospecting.outreach.todo": "يتطلب إجراءً",
   "prospecting.outreach.all": "جميع الإرسالات",
