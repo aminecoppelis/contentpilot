@@ -61,10 +61,14 @@ def photo_url(value: str) -> str:
 
 
 async def photos(*, query: str = "", page: int = 1, image_id: int | None = None,
-                 orientation: str = "all") -> dict:
+                 orientation: str = "all", min_width: int = 0, min_height: int = 0) -> dict:
     params = {"image_type": "photo"}
     if image_id is None and orientation != "all":
         params["orientation"] = orientation
+    if image_id is None and min_width:
+        params["min_width"] = min_width
+    if image_id is None and min_height:
+        params["min_height"] = min_height
     return await _search("", params, query, page, image_id)
 
 
@@ -111,12 +115,16 @@ async def _search(endpoint: str, filters: dict, query: str, page: int, media_id:
         return data
 
 
-def search_results(data: dict) -> dict:
+def search_results(data: dict, ratio: str = "all") -> dict:
+    width, height = (map(int, ratio.split(":")) if ratio != "all" else (0, 0))
     return {"total": min(int(data.get("totalHits", 0)), 500), "photos": [
         {"id": hit["id"], "preview": photo_url(hit.get("webformatURL") or hit["previewURL"]),
          "tags": hit.get("tags", ""), "author": hit.get("user", ""),
+         "width": hit.get("imageWidth"), "height": hit.get("imageHeight"),
          "page_url": photo_url(hit["pageURL"])}
         for hit in data.get("hits", [])
+        if not width or (hit.get("imageWidth") and hit.get("imageHeight")
+                         and hit["imageWidth"] * height == hit["imageHeight"] * width)
     ]}
 
 

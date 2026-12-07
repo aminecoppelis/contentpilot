@@ -678,7 +678,7 @@
     input.click();return false;
   };
 
-  var pixabayState={idea:null,page:1,total:0,query:'',mediaType:'image',orientation:'all',selected:new Set(),busy:false};
+  var pixabayState={idea:null,page:1,total:0,filters:'',mediaType:'image',selected:new Set(),busy:false};
   function pixabayStatus(message,error){var el=document.getElementById('pixabayStatus');el.textContent=message;el.className=error?'error':'';}
   function syncPixabaySuggestions(){
     var value=' '+document.getElementById('pixabayQuery').value.trim().replace(/\s+/g,' ').toLocaleLowerCase()+' ';
@@ -693,7 +693,8 @@
     document.getElementById('pixabayImportBtn').disabled=state.busy||!state.selected.size;
     document.getElementById('pixabaySearchBtn').disabled=state.busy;
     document.getElementById('pixabayMediaType').disabled=state.busy;
-    document.getElementById('pixabayOrientation').disabled=state.busy;
+    document.getElementById('pixabayOrientation').disabled=state.busy||document.getElementById('pixabayRatio').value!=='all';
+    document.querySelectorAll('#pixabayImageFormat input,#pixabayImageFormat select').forEach(function(field){field.disabled=state.busy;});
     document.querySelectorAll('#pixabaySuggestions button').forEach(function(button){button.disabled=state.busy;});
     document.querySelectorAll('#pixabayResults input').forEach(function(input){input.disabled=state.busy;});
   }
@@ -737,22 +738,32 @@
   };
   async function searchPixabay(page,paginating){
     if(pixabayState.busy)return;
-    var query=paginating?pixabayState.query:document.getElementById('pixabayQuery').value.trim();
-    var mediaType=paginating?pixabayState.mediaType:document.getElementById('pixabayMediaType').value;
-    var orientation=mediaType==='video'?'all':(paginating?pixabayState.orientation:document.getElementById('pixabayOrientation').value);
-    if(query!==pixabayState.query||mediaType!==pixabayState.mediaType||orientation!==pixabayState.orientation){
+    var params=new URLSearchParams(paginating?pixabayState.filters:{
+      q:document.getElementById('pixabayQuery').value.trim(),
+      media_type:document.getElementById('pixabayMediaType').value
+    });
+    var mediaType=params.get('media_type');
+    if(!paginating&&mediaType==='image'){
+      var ratio=document.getElementById('pixabayRatio').value;
+      params.set('ratio',ratio);
+      if(ratio==='all')params.set('orientation',document.getElementById('pixabayOrientation').value);
+      params.set('min_width',document.getElementById('pixabayMinWidth').value||'0');
+      params.set('min_height',document.getElementById('pixabayMinHeight').value||'0');
+    }
+    var filters=params.toString();
+    if(filters!==pixabayState.filters){
       pixabayState.selected.clear();pixabayState.page=1;pixabayState.total=0;
       document.getElementById('pixabayResults').replaceChildren();
       document.getElementById('pixabayPage').textContent='';
     }
-    if(!query){syncPixabayButtons();return;}
+    if(!params.get('q')||!pixabayForm.reportValidity()){syncPixabayButtons();return;}
     pixabayState.busy=true;syncPixabayButtons();pixabayStatus('Recherche en cours…');
     try{
-      var params=new URLSearchParams({q:query,page:page,media_type:mediaType,orientation:orientation});
+      params.set('page',page);
       var r=await fetch(WEBHOOK_BASE+'/media/pixabay?'+params);
       var d=await r.json().catch(function(){return {};});if(!r.ok||d.success===false)throw new Error(d.message||'Recherche impossible.');
-      pixabayState.query=query;pixabayState.page=page;pixabayState.total=d.data.total;
-      pixabayState.mediaType=mediaType;pixabayState.orientation=orientation;
+      pixabayState.filters=filters;pixabayState.page=page;pixabayState.total=d.data.total;
+      pixabayState.mediaType=mediaType;
       var results=document.getElementById('pixabayResults');results.replaceChildren();
       var isVideo=mediaType==='video',items=isVideo?d.data.videos:d.data.photos;
       items.forEach(function(photo){
@@ -768,12 +779,14 @@
         check.addEventListener('change',function(){if(check.checked)pixabayState.selected.add(photo.id);else pixabayState.selected.delete(photo.id);syncPixabayButtons();});
         var choice=isVideo?'Choisir cette vidéo':'Choisir cette photo';
         if(isVideo&&photo.duration)choice+=' · '+photo.duration+' s';
+        if(!isVideo&&photo.width&&photo.height)choice+=' · '+photo.width+' × '+photo.height;
         text.append(check,document.createTextNode(choice));label.append(text);
         var credit=document.createElement('a');credit.href=photo.page_url;credit.target='_blank';credit.rel='noopener noreferrer';credit.textContent=photo.author+' · Pixabay';
         card.append(label,credit);results.append(card);
       });
       document.getElementById('pixabayPage').textContent='Page '+page;
-      pixabayStatus(items.length?'Sélectionnez les médias à ajouter.':'Aucun résultat. Essayez d’autres mots-clés ou filtres.');
+      pixabayStatus(items.length?'Sélectionnez les médias à ajouter.':
+        page*12<d.data.total?'Aucun résultat sur cette page. Essayez la page suivante.':'Aucun résultat. Essayez d’autres mots-clés ou filtres.');
     }catch(e){pixabayStatus(e.message||'Recherche impossible.',true);}
     finally{pixabayState.busy=false;syncPixabayButtons();}
   }
@@ -783,9 +796,11 @@
       var video=this.value==='video';
       document.getElementById('pixabayOrientationLabel').hidden=video;
       document.getElementById('pixabayOrientation').hidden=video;
+      document.getElementById('pixabayImageFormat').hidden=video;
       searchPixabay(1);
     });
     document.getElementById('pixabayOrientation').addEventListener('change',function(){searchPixabay(1);});
+    document.getElementById('pixabayRatio').addEventListener('change',function(){searchPixabay(1);});
     document.getElementById('pixabayQuery').addEventListener('input',syncPixabaySuggestions);
     pixabayForm.addEventListener('submit',function(e){e.preventDefault();searchPixabay(1);});
     document.getElementById('pixabayPrev').onclick=function(){searchPixabay(pixabayState.page-1,true);};

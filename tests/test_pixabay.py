@@ -138,6 +138,16 @@ class PixabayRouteTests(unittest.TestCase):
         stream.assert_called_once_with('GET', cdn + 'medium.mp4')
         self.assertEqual(json.loads(conn.execute.await_args.args[-1])['pixabay_id'], 42)
 
+    def test_exact_ratio_uses_original_dimensions_and_passes_minimums(self):
+        hits = [dict(HIT, imageWidth=1920, imageHeight=1080),
+                dict(HIT, id=43, imageWidth=1920, imageHeight=1200)]
+        with patch.object(pixabay, 'photos', new=AsyncMock(return_value={'totalHits': 2, 'hits': hits})) as photos:
+            response = self.client.get('/app/media/pixabay?q=nature&ratio=16:9&min_width=1920&min_height=1080')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([photo['id'] for photo in response.json()['data']['photos']], [42])
+        photos.assert_awaited_once_with(query='nature', page=1, orientation='horizontal',
+                                       min_width=1920, min_height=1080)
+
     def test_empty_search_is_rejected(self):
         self.assertEqual(self.client.get('/app/media/pixabay?q=').status_code, 422)
 

@@ -64,13 +64,21 @@ async def search_pixabay(q: str = Query(..., min_length=1, max_length=100),
                          page: int = Query(1, ge=1, le=42),
                          media_type: Literal["image", "video"] = "image",
                          orientation: Literal["all", "horizontal", "vertical"] = "all",
+                         ratio: Literal["all", "16:9", "9:16", "1:1", "4:5", "4:3"] = "all",
+                         min_width: int = Query(0, ge=0),
+                         min_height: int = Query(0, ge=0),
                          user=Depends(require_auth)):
     from app.services import pixabay
     try:
         if media_type == "video":
             data = pixabay.video_results(await pixabay.videos(query=q, page=page))
         else:
-            data = pixabay.search_results(await pixabay.photos(query=q, page=page, orientation=orientation))
+            dimensions = {key: value for key, value in (("min_width", min_width), ("min_height", min_height)) if value}
+            if ratio != "all":
+                width, height = map(int, ratio.split(":"))
+                orientation = "horizontal" if width > height else "vertical" if height > width else "all"
+            response = await pixabay.photos(query=q, page=page, orientation=orientation, **dimensions)
+            data = pixabay.search_results(response, ratio)
         return JSONResponse({"success": True, "data": data})
     except ValueError as exc:
         return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
