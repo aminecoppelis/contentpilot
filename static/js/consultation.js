@@ -808,6 +808,7 @@
     document.getElementById('pixabayImportBtn').onclick=async function(){
       if(pixabayState.busy||!pixabayState.selected.size)return;
       var i=pixabayState.idea,ids=Array.from(pixabayState.selected),count=0,errors=[];
+      var closeAfterImport=false;
       pixabayState.busy=true;syncPixabayButtons();
       try{
         for(var [index,id] of ids.entries()){
@@ -823,7 +824,9 @@
         if(count)await window.loadIdeaMedia(i,1,null);
         document.querySelectorAll('#pixabayResults input').forEach(function(input){input.checked=pixabayState.selected.has(Number(input.dataset.photoId));});
         pixabayStatus(count+' média(s) ajouté(s).'+(errors.length?' '+errors.join(' '):' Choisissez le média à publier dans la galerie.'),errors.length>0);
+        closeAfterImport=pixabayState.mediaType==='image'&&count===ids.length;
       }finally{pixabayState.busy=false;syncPixabayButtons();}
+      if(closeAfterImport)window.closePixabay();
     };
   }
 
