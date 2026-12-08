@@ -12,6 +12,7 @@ from app.services import ai, prospecting_queue, unipile
 
 logger = logging.getLogger(__name__)
 MAX_PAGES = 3
+MAX_APPEND_PAGES = 20
 SCORE_CRITERIA = ('role', 'industry', 'company_size', 'location', 'seniority', 'interest')
 AI_ERRORS = (ai.AIGenerationError, httpx.HTTPError, asyncio.TimeoutError)
 
@@ -61,6 +62,7 @@ async def set_search_state(job, progress, *, status='running', result='', profil
         updated = await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
             SET search_progress=GREATEST(search_progress, $3), search_status=$4, search_result=$5,
                 search_stage=COALESCE($6,search_stage),
+                search_started_at=CASE WHEN $4='running' THEN now() ELSE search_started_at END,
                 search_lease=CASE WHEN $4='running' THEN search_lease ELSE NULL END
             WHERE id=$1 AND search_lease=$2''', job['id'], job['search_lease'], progress, status, result, stage)
         if updated == 'UPDATE 0':
@@ -82,7 +84,7 @@ async def set_search_state(job, progress, *, status='running', result='', profil
                 relevance=CASE WHEN EXCLUDED.reason='' THEN contact.relevance ELSE EXCLUDED.relevance END,
                 criterion_scores=CASE WHEN EXCLUDED.reason='' THEN contact.criterion_scores ELSE EXCLUDED.criterion_scores END,
                 draft_message=CASE WHEN contact.draft_message='' THEN EXCLUDED.draft_message ELSE contact.draft_message END''',
-                [(*row, job['search_lease'], row[1] in qualified, reviewed) for row in profiles])
+                [(*row, job['search_run_id'], row[1] in qualified, reviewed) for row in profiles])
         return True
 
 
@@ -167,6 +169,13 @@ async def search_campaign(job):
     if not await set_search_state(job, 15, stage='discovery'):
         return
     cursor, seen, incomplete = None, set(), False
+    append = job.get('search_append', False)
+    previous_slugs = set()
+    if append:
+        async with get_pool().acquire() as conn:
+            previous_slugs = {row['profile_slug'].casefold() for row in await conn.fetch(
+                'SELECT profile_slug FROM public.linkedin_prospecting_contacts WHERE campaign_id=$1', job['id']
+            )}
     unusable = ranking_failed = False
     kept = set()
     max_profiles = job.get('search_max_profiles', 30)
@@ -180,8 +189,10 @@ async def search_campaign(job):
     ) if employer_name else None
     terms = [term.strip() for term in re.split(r'[,;\n]+', job.get('search_exclusions', '')) if term.strip()]
     exclusion = re.compile(r'(?<!\w)(?:' + '|'.join(map(re.escape, terms)) + r')(?!\w)', re.IGNORECASE) if terms else None
-    for page in range(MAX_PAGES):
-        if page and not await set_search_state(job, 15 + page * 25, stage='discovery'):
+    page_limit = MAX_APPEND_PAGES if append else MAX_PAGES
+    for page in range(page_limit):
+        progress = page * 75 // page_limit
+        if page and not await set_search_state(job, 15 + progress, stage='discovery'):
             return
         try:
             data = await asyncio.wait_for(unipile.search_contacts(job['unipile_account_id'], keywords, cursor=cursor), timeout=22)
@@ -196,10 +207,11 @@ async def search_campaign(job):
             return
         matches = real_profiles(data)
         unusable |= not matches and bool(data.get('items') or data.get('data'))
-        profiles = [(slug, fields) for slug, fields in matches if slug not in seen][:max_profiles - len(seen)]
+        profiles = [(slug, fields) for slug, fields in matches
+                    if slug not in seen and slug not in previous_slugs][:max_profiles - len(seen)]
         if profiles:
             seen.update(slug for slug, _ in profiles)
-            if not await set_search_state(job, 22 + page * 25, stage='preparation', profiles=contact_rows(job, profiles)):
+            if not await set_search_state(job, 22 + progress, stage='preparation', profiles=contact_rows(job, profiles)):
                 return
             eligible = [
                 i for i, (_, fields) in enumerate(profiles)
@@ -214,9 +226,9 @@ async def search_campaign(job):
             try:
                 ranks, hooks = {}, {}
                 if eligible:
-                    if not await set_search_state(job, 25 + page * 25, stage='scoring'):
+                    if not await set_search_state(job, 25 + progress, stage='scoring'):
                         return
-                    ranks, hooks = await analyse_contacts(job, [profiles[i] for i in eligible], progress=30 + page * 25)
+                    ranks, hooks = await analyse_contacts(job, [profiles[i] for i in eligible], progress=min(95, 30 + progress))
             except AI_ERRORS:
                 ranking_failed = True
                 reviewed = False
@@ -228,7 +240,7 @@ async def search_campaign(job):
             kept.update(qualified)
             retained_hooks = {eligible[j]: text for j, text in hooks.items() if profiles[eligible[j]][0] in qualified}
             incomplete |= len(retained_hooks) < len(qualified)
-            if not await set_search_state(job, 40 + page * 25, qualified=qualified, reviewed=reviewed, profiles=contact_rows(
+            if not await set_search_state(job, min(98, 40 + progress), qualified=qualified, reviewed=reviewed, profiles=contact_rows(
                 job, profiles, {eligible[j]: rank for j, rank in ranks.items()}, retained_hooks
             )):
                 return
@@ -242,6 +254,8 @@ async def search_campaign(job):
             break
         cursor = next_cursor
     result = ('matches_partial_hooks' if incomplete else 'matches_ready') if kept else ('no_qualified' if seen else 'no_matches')
+    if append and not seen:
+        result = 'no_new_matches'
     if not seen and unusable:
         await set_search_state(job, 0, status='failed', result='search_unusable')
         return
@@ -260,7 +274,8 @@ async def run_prospecting_cycle():
             ORDER BY c.created_at LIMIT 1 FOR UPDATE SKIP LOCKED
         ), claimed AS (
             UPDATE public.linkedin_prospecting_campaigns c SET search_status='running', search_progress=5,
-                search_lease=$1, search_run_id=$1, search_stage='discovery', search_started_at=now()
+                search_lease=$1, search_run_id=CASE WHEN c.search_append THEN COALESCE(c.search_run_id, $1) ELSE $1 END,
+                search_stage='discovery', search_started_at=now()
                 FROM next_campaign n WHERE c.id=n.id RETURNING c.*
         ) SELECT c.*, a.unipile_account_id, s.tone AS outreach_tone, s.signature AS outreach_signature FROM claimed c
           LEFT JOIN public.app_users u ON u.id=c.user_id AND lower(u.role)='admin'

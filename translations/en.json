@@ -1,4 +1,6 @@
 {
+  "prospecting.search_more": "Find up to {count} more profiles",
+  "prospecting.result.no_new_matches": "No new LinkedIn profiles were found. Previous results are still available.",
   "prospecting.followers.title": "My LinkedIn followers",
   "prospecting.followers.error": "LinkedIn followers could not be loaded right now.",
   "prospecting.followers.retry": "Try again",

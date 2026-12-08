@@ -524,6 +524,37 @@ def test_search_requires_named_employer_even_without_score_threshold():
     assert state.await_args_list[-2].kwargs['qualified'] == expected
 
 
+def test_append_search_skips_previous_contacts_and_keeps_looking_on_later_pages():
+    job = {'id': uuid4(), 'unipile_account_id': 'acc_example', 'search_keywords': 'Chef de projet',
+           'search_append': True, 'search_max_profiles': 2, 'search_min_score': None}
+    conn = AsyncMock()
+    conn.fetch.return_value = [{'profile_slug': 'known-contact'}, {'profile_slug': 'ignored-contact'}]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    search = AsyncMock(side_effect=[
+        {'items': [{'public_identifier': 'KNOWN-contact'}], 'next_cursor': 'page-2'},
+        {'items': [{'public_identifier': 'ignored-contact'}], 'next_cursor': 'page-3'},
+        {'items': [{'public_identifier': 'known-contact'}], 'next_cursor': 'page-4'},
+        {'items': [{'public_identifier': 'new-one'}, {'public_identifier': 'new-two'},
+                   {'public_identifier': 'over-cap'}]},
+    ])
+    state = AsyncMock(return_value=True)
+    analysis = AsyncMock(return_value=({}, {0: 'Bonjour', 1: 'Bonjour'}))
+    with patch.object(prospecting_cron, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(prospecting_cron, 'set_search_state', state), \
+         patch.object(unipile, 'search_contacts', search), \
+         patch.object(prospecting_cron, 'analyse_contacts', analysis):
+        asyncio.run(prospecting_cron.search_campaign(job))
+
+    assert [call.kwargs['cursor'] for call in search.await_args_list] == [None, 'page-2', 'page-3', 'page-4']
+    assert [slug for slug, _ in analysis.await_args.args[1]] == ['new-one', 'new-two']
+    assert state.await_args_list[-2].kwargs['qualified'] == {'new-one', 'new-two'}
+    assert state.await_args.kwargs == {'status': 'done', 'result': 'matches_ready'}
+
+
 def test_stopped_search_does_not_save_or_analyze_an_inflight_response():
     job = {'id': uuid4(), 'unipile_account_id': 'acc_example', 'search_keywords': 'mairie'}
     search = AsyncMock(return_value={'data': [{'public_identifier': 'contact'}]})

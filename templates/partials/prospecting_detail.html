@@ -39,6 +39,14 @@
     <button class="btn btn-primary" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('prospecting.retry_search' if campaign.search_status in ['failed', 'stopped'] else 'prospecting.search') }}</button>
     <span role="status" data-prospecting-progress hidden>{{ t('prospecting.search_progress') }}</span>
   </form>
+  {% if campaign.search_run_id %}
+  <form method="post" class="prospectingActions" action="{{ endpoint }}/search-more">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>
+      {{ t('prospecting.search_more', count=campaign.search_max_profiles) }}
+    </button>
+  </form>
+  {% endif %}
   {% elif configured %}<p><a href="/app/prospecting#prospecting-account">{{ t('prospecting.connect') }}</a></p>
   {% else %}<p>{{ t('prospecting.result.configuration') }}</p>{% endif %}
   <details class="prospectingOptions">

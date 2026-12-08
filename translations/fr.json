@@ -1,4 +1,6 @@
 {
+  "prospecting.search_more": "Trouver jusqu’à {count} autres profils",
+  "prospecting.result.no_new_matches": "Aucun nouveau profil LinkedIn trouvé. Les résultats précédents restent disponibles.",
   "prospecting.followers.title": "Mes abonnés LinkedIn",
   "prospecting.followers.error": "Impossible de charger les abonnés LinkedIn pour le moment.",
   "prospecting.followers.retry": "Réessayer",

@@ -470,6 +470,15 @@ async def update_campaign_brief(request: Request, campaign_id: UUID, csrf: str =
 @router.post('/prospecting/campaigns/{campaign_id}/search')
 async def search_campaign(request: Request, campaign_id: UUID, csrf: str = Form(),
                           keywords: str = Form(default='', max_length=220), user=Depends(require_admin)):
+    return await queue_campaign_search(request, campaign_id, csrf, user, keywords=keywords.strip())
+
+
+@router.post('/prospecting/campaigns/{campaign_id}/search-more')
+async def search_more(request: Request, campaign_id: UUID, csrf: str = Form(), user=Depends(require_admin)):
+    return await queue_campaign_search(request, campaign_id, csrf, user, append=True)
+
+
+async def queue_campaign_search(request, campaign_id, csrf, user, *, keywords='', append=False):
     check_form(request, user, csrf)
     async with get_pool().acquire() as conn:
         campaign = await owned_campaign(conn, user, campaign_id)
@@ -478,8 +487,11 @@ async def search_campaign(request: Request, campaign_id: UUID, csrf: str = Form(
         if not await connected_account(conn, user):
             return notice('not_connected', campaign_id)
         await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
-            SET search_status='queued', search_progress=0, search_result='', search_stage='', search_keywords=$2, search_locale=$3
-            WHERE id=$1 AND search_status NOT IN ('queued','running')''', campaign_id, keywords.strip(), resolve_locale(request))
+            SET search_status='queued', search_progress=0, search_result='', search_stage='',
+                search_keywords=CASE WHEN $4 THEN search_keywords ELSE $2 END,
+                search_locale=$3, search_append=$4
+            WHERE id=$1 AND search_status NOT IN ('queued','running')
+              AND (NOT $4 OR search_run_id IS NOT NULL)''', campaign_id, keywords, resolve_locale(request), append)
     return notice('search_queued', campaign_id)
 
 
