@@ -694,7 +694,7 @@
     document.getElementById('pixabaySearchBtn').disabled=state.busy;
     document.getElementById('pixabayMediaType').disabled=state.busy;
     document.getElementById('pixabayOrientation').disabled=state.busy||document.getElementById('pixabayRatio').value!=='all';
-    document.querySelectorAll('#pixabayImageFormat input,#pixabayImageFormat select').forEach(function(field){field.disabled=state.busy;});
+    document.getElementById('pixabayRatio').disabled=state.busy;
     document.querySelectorAll('#pixabaySuggestions button').forEach(function(button){button.disabled=state.busy;});
     document.querySelectorAll('#pixabayResults input').forEach(function(input){input.disabled=state.busy;});
   }
@@ -725,11 +725,10 @@
         };
         document.getElementById('pixabaySuggestions').append(button);
       });
-      document.getElementById('pixabayQuery').value=d.data.queries[0];
-      syncPixabaySuggestions();
+      pixabayStatus('Saisissez un mot-clé ou choisissez une suggestion, puis cliquez sur Rechercher.');
     }catch(e){pixabayStatus(e.message||'Analyse du post impossible.',true);return false;}
     finally{pixabayState.busy=false;syncPixabayButtons();}
-    searchPixabay(1);return false;
+    return false;
   };
   window.closePixabay=function(){
     if(pixabayState.busy)return false;
@@ -747,8 +746,6 @@
       var ratio=document.getElementById('pixabayRatio').value;
       params.set('ratio',ratio);
       if(ratio==='all')params.set('orientation',document.getElementById('pixabayOrientation').value);
-      params.set('min_width',document.getElementById('pixabayMinWidth').value||'0');
-      params.set('min_height',document.getElementById('pixabayMinHeight').value||'0');
     }
     var filters=params.toString();
     if(filters!==pixabayState.filters){
@@ -797,10 +794,8 @@
       document.getElementById('pixabayOrientationLabel').hidden=video;
       document.getElementById('pixabayOrientation').hidden=video;
       document.getElementById('pixabayImageFormat').hidden=video;
-      searchPixabay(1);
     });
-    document.getElementById('pixabayOrientation').addEventListener('change',function(){searchPixabay(1);});
-    document.getElementById('pixabayRatio').addEventListener('change',function(){searchPixabay(1);});
+    document.getElementById('pixabayRatio').addEventListener('change',syncPixabayButtons);
     document.getElementById('pixabayQuery').addEventListener('input',syncPixabaySuggestions);
     pixabayForm.addEventListener('submit',function(e){e.preventDefault();searchPixabay(1);});
     document.getElementById('pixabayPrev').onclick=function(){searchPixabay(pixabayState.page-1,true);};
