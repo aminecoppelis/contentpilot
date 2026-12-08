@@ -177,6 +177,42 @@ async def index(request: Request, result: str = '', campaign_id: UUID | None = N
     return await render_page(request, user, result)
 
 
+@router.get('/prospecting/followers', response_class=HTMLResponse)
+async def followers_page(request: Request, offset: int = Query(0, ge=0),
+                         cursor: str | None = Query(None, max_length=4000), user=Depends(require_admin)):
+    async with get_pool().acquire() as conn:
+        account = await connected_account(conn, user)
+    followers, next_page, error = [], {}, False
+    if account:
+        try:
+            items, next_page = await unipile.list_followers(account['unipile_account_id'], offset=offset, cursor=cursor)
+        except unipile.UnipileError:
+            error = True
+        else:
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get('display_name') or item.get('name')
+                if not isinstance(name, str) or not name.strip():
+                    continue
+                profile = item.get('profile_url')
+                slug = None
+                if isinstance(profile, str):
+                    try:
+                        slug = unipile.profile_slug(profile)
+                    except ValueError:
+                        pass
+                headline = item.get('description') or item.get('headline')
+                followers.append({'name': name, 'headline': headline if isinstance(headline, str) else '',
+                                  'url': 'https://www.linkedin.com/in/' + quote(slug, safe='') if slug else ''})
+    return templates.TemplateResponse(request, 'prospecting_followers.html', {
+        'auth_user': user, 'active_nav': 'prospecting', 'account': account, 'followers': followers,
+        'error': error, 'next_query': urlencode(next_page),
+        'previous_offset': max(0, offset - unipile.FOLLOWERS_PAGE_SIZE) if offset and not cursor else None,
+        'has_cursor': bool(cursor),
+    }, headers={'Cache-Control': 'no-store'})
+
+
 @router.get('/prospecting/campaigns/new', response_class=HTMLResponse)
 async def new_campaign(request: Request, user=Depends(require_admin)):
     return await render_page(request, user, '', view='new')

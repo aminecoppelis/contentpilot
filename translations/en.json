@@ -1,4 +1,9 @@
 {
+  "prospecting.followers.title": "My LinkedIn followers",
+  "prospecting.followers.error": "LinkedIn followers could not be loaded right now.",
+  "prospecting.followers.retry": "Try again",
+  "prospecting.followers.empty": "There are no followers on this page.",
+  "prospecting.followers.first": "First page",
   "prospecting.outreach.todo": "Needs action",
   "prospecting.outreach.all": "All outreach",
   "prospecting.outreach.todo_since": "Waiting since",

@@ -557,6 +557,38 @@ def test_empty_automatic_search_retries_individual_job_titles():
     assert state.await_args.kwargs == {'status': 'done', 'result': 'matches_ready'}
 
 
+def test_linkedin_followers_use_the_connected_account_and_render_safe_profile_links():
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='test@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    conn.fetchrow.return_value = {'unipile_account_id': 'acc_example', 'display_name': 'LinkedIn Test'}
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    upstream = AsyncMock(return_value={'data': [
+        {'display_name': 'Camille', 'description': 'Designer', 'profile_url': 'https://linkedin.com/in/camille'},
+        {'display_name': 'Alex', 'profile_url': 'https://linkedin.com.example/in/alex'},
+    ]})
+    with TestClient(app) as client, \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(unipile, 'uses_v2', return_value=True), patch.object(unipile, 'request', upstream):
+        response = client.get('/app/prospecting/followers?offset=20', headers={'Accept-Language': 'fr'})
+
+    assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-store'
+    assert 'Mes abonnés LinkedIn' in response.text
+    assert 'https://www.linkedin.com/in/camille' in response.text
+    assert 'linkedin.com.example' not in response.text
+    assert '?offset=40' in response.text
+    assert conn.fetchrow.await_args.args[-2:] == (user.id, user.active_workspace_id)
+    upstream.assert_awaited_once_with('GET', 'acc_example/users/me/followers', params={'limit': 20, 'offset': 20})
+
+
 def test_v2_links_an_existing_linkedin_account_with_the_server_key():
     user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='test@example.com',
                     session_id='test-session', request_token='test-token', is_super_admin=True)

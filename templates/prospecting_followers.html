@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block title %}{{ t('prospecting.followers.title') }}{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/prospecting.css?v=14">{% endblock %}
+{% block content %}
+<div class="prospectingPage">
+  <section class="card prospectingCampaigns" aria-labelledby="prospecting-followers-title">
+    <h1 id="prospecting-followers-title">{{ t('prospecting.followers.title') }}</h1>
+    {% if not account %}
+      <a class="btn btn-primary" href="/app/prospecting">{{ t('prospecting.connect') }}</a>
+    {% else %}
+      {% if account.display_name %}<p>{{ account.display_name }}</p>{% endif %}
+      {% if error %}
+        <p role="status">{{ t('prospecting.followers.error') }}</p>
+        <a class="btn" href="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">{{ t('prospecting.followers.retry') }}</a>
+      {% elif followers %}
+        <ul class="prospectingHistory">
+          {% for follower in followers %}
+            <li>
+              {% if follower.url %}
+                <a href="{{ follower.url }}" target="_blank" rel="noopener noreferrer">{{ follower.name }}</a>
+              {% else %}
+                <strong>{{ follower.name }}</strong>
+              {% endif %}
+              {% if follower.headline %}<span>{{ follower.headline }}</span>{% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p>{{ t('prospecting.followers.empty') }}</p>
+      {% endif %}
+      {% if previous_offset is not none or has_cursor or next_query %}
+        <nav class="prospectingActions" aria-label="{{ t('prospecting.followers.title') }}">
+          {% if previous_offset is not none %}<a class="btn" href="?offset={{ previous_offset }}">{{ t('prospecting.previous_page') }}</a>{% endif %}
+          {% if has_cursor %}<a class="btn" href="/app/prospecting/followers">{{ t('prospecting.followers.first') }}</a>{% endif %}
+          {% if next_query %}<a class="btn" href="?{{ next_query }}">{{ t('prospecting.next_page') }}</a>{% endif %}
+        </nav>
+      {% endif %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -19,6 +19,7 @@ def breadcrumb_items(request, translate):
     if path == "/app/prospecting" or path.startswith("/app/prospecting/"):
         child = {
             "/app/prospecting/outreach": "prospecting.outreach.title",
+            "/app/prospecting/followers": "prospecting.followers.title",
             "/app/prospecting/settings": "prospecting.outreach.settings",
             "/app/prospecting/campaigns/new": "prospecting.new_campaign",
         }.get(path, "prospecting.campaigns")

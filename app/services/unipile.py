@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 V2_ORIGIN = 'https://api.unipile.com'
 V2_ACCOUNT_ID = re.compile(r'acc_[A-Za-z0-9_-]{1,124}')
+FOLLOWERS_PAGE_SIZE = 20
 MESSAGE_FIELDS = re.compile(r'\b(?:account_id|inbox_id|users_ids|attendees_ids|text|specifics|linkedin)\b')
 
 
@@ -125,6 +126,25 @@ async def get_profile(account_id: str, slug: str, *, detailed: bool = False) -> 
     if detailed:
         params['linkedin_sections'] = [f'{section}_preview' for section in sections]
     return await request('GET', profile, params=params)
+
+
+async def list_followers(account_id: str, *, offset: int = 0, cursor: str | None = None) -> tuple[list, dict]:
+    if uses_v2():
+        path = f'{quote(account_id, safe="")}/users/me/followers'
+        data = await request('GET', path, params={'limit': FOLLOWERS_PAGE_SIZE, 'offset': offset})
+        items = data.get('data')
+        next_page = {'offset': offset + FOLLOWERS_PAGE_SIZE} if items else {}
+    else:
+        params = {'account_id': account_id, 'limit': FOLLOWERS_PAGE_SIZE}
+        if cursor:
+            params['cursor'] = cursor
+        data = await request('GET', 'users/followers', params=params)
+        items = data.get('items')
+        next_cursor = data.get('cursor')
+        next_page = {'cursor': next_cursor} if isinstance(next_cursor, str) and next_cursor and next_cursor != cursor else {}
+    if not isinstance(items, list):
+        raise UnipileError()
+    return items, next_page
 
 
 async def recent_profile_posts(account_id: str, provider_id: str) -> dict:
