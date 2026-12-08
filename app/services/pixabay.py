@@ -13,6 +13,8 @@ import httpx
 from app.config import PROJECT_ROOT, get_settings
 
 CACHE_DIR = PROJECT_ROOT / ".cache" / "pixabay"
+PAGE_SIZE = 12
+RATIO_PAGE_SIZE = 100
 _lock = asyncio.Lock()
 
 
@@ -61,7 +63,8 @@ def photo_url(value: str) -> str:
 
 
 async def photos(*, query: str = "", page: int = 1, image_id: int | None = None,
-                 orientation: str = "all", min_width: int = 0, min_height: int = 0) -> dict:
+                 orientation: str = "all", min_width: int = 0, min_height: int = 0,
+                 per_page: int = PAGE_SIZE) -> dict:
     params = {"image_type": "photo"}
     if image_id is None and orientation != "all":
         params["orientation"] = orientation
@@ -69,6 +72,8 @@ async def photos(*, query: str = "", page: int = 1, image_id: int | None = None,
         params["min_width"] = min_width
     if image_id is None and min_height:
         params["min_height"] = min_height
+    if image_id is None:
+        params["per_page"] = per_page
     return await _search("", params, query, page, image_id)
 
 
@@ -80,7 +85,7 @@ async def _search(endpoint: str, filters: dict, query: str, page: int, media_id:
     key = get_settings().pixabay_api_key.strip()
     if not key:
         raise ValueError("La recherche nécessite une clé Pixabay gratuite. Renseignez PIXABAY_API_KEY sur le serveur.")
-    params = {"key": key, "safesearch": "true", "lang": "fr", "per_page": 12, **filters}
+    params = {"key": key, "safesearch": "true", "lang": "fr", "per_page": PAGE_SIZE, **filters}
     if media_id is not None:
         params["id"] = media_id
     else:

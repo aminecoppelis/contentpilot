@@ -70,6 +70,7 @@ async def search_pixabay(q: str = Query(..., min_length=1, max_length=100),
                          user=Depends(require_auth)):
     from app.services import pixabay
     try:
+        page_size = pixabay.PAGE_SIZE
         if media_type == "video":
             data = pixabay.video_results(await pixabay.videos(query=q, page=page))
         else:
@@ -77,8 +78,11 @@ async def search_pixabay(q: str = Query(..., min_length=1, max_length=100),
             if ratio != "all":
                 width, height = map(int, ratio.split(":"))
                 orientation = "horizontal" if width > height else "vertical" if height > width else "all"
+                page_size = pixabay.RATIO_PAGE_SIZE
+                dimensions["per_page"] = page_size
             response = await pixabay.photos(query=q, page=page, orientation=orientation, **dimensions)
             data = pixabay.search_results(response, ratio)
+        data["has_more"] = page * page_size < data["total"]
         return JSONResponse({"success": True, "data": data})
     except ValueError as exc:
         return JSONResponse({"success": False, "message": str(exc)}, status_code=422)

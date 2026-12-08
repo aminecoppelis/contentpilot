@@ -678,7 +678,7 @@
     input.click();return false;
   };
 
-  var pixabayState={idea:null,page:1,total:0,filters:'',mediaType:'image',selected:new Set(),busy:false};
+  var pixabayState={idea:null,page:1,hasMore:false,filters:'',mediaType:'image',selected:new Set(),busy:false};
   function pixabayStatus(message,error){var el=document.getElementById('pixabayStatus');el.textContent=message;el.className=error?'error':'';}
   function syncPixabaySuggestions(){
     var value=' '+document.getElementById('pixabayQuery').value.trim().replace(/\s+/g,' ').toLocaleLowerCase()+' ';
@@ -689,7 +689,7 @@
   function syncPixabayButtons(){
     var state=pixabayState;
     document.getElementById('pixabayPrev').disabled=state.busy||state.page<=1;
-    document.getElementById('pixabayNext').disabled=state.busy||state.page*12>=state.total;
+    document.getElementById('pixabayNext').disabled=state.busy||!state.hasMore;
     document.getElementById('pixabayImportBtn').disabled=state.busy||!state.selected.size;
     document.getElementById('pixabaySearchBtn').disabled=state.busy;
     document.getElementById('pixabayMediaType').disabled=state.busy;
@@ -700,7 +700,7 @@
   }
   window.openPixabay=async function(i){
     if(pixabayState.busy)return false;
-    pixabayState.idea=i;pixabayState.selected.clear();pixabayState.page=1;pixabayState.total=0;
+    pixabayState.idea=i;pixabayState.selected.clear();pixabayState.page=1;pixabayState.hasMore=false;
     document.getElementById('pixabayResults').replaceChildren();document.getElementById('pixabayPage').textContent='';
     document.getElementById('pixabayQuery').value='';document.getElementById('pixabaySuggestions').replaceChildren();
     pixabayStatus('Analyse du sujet du post…');syncPixabayButtons();
@@ -752,7 +752,7 @@
     }
     var filters=params.toString();
     if(filters!==pixabayState.filters){
-      pixabayState.selected.clear();pixabayState.page=1;pixabayState.total=0;
+      pixabayState.selected.clear();pixabayState.page=1;pixabayState.hasMore=false;
       document.getElementById('pixabayResults').replaceChildren();
       document.getElementById('pixabayPage').textContent='';
     }
@@ -762,7 +762,7 @@
       params.set('page',page);
       var r=await fetch(WEBHOOK_BASE+'/media/pixabay?'+params);
       var d=await r.json().catch(function(){return {};});if(!r.ok||d.success===false)throw new Error(d.message||'Recherche impossible.');
-      pixabayState.filters=filters;pixabayState.page=page;pixabayState.total=d.data.total;
+      pixabayState.filters=filters;pixabayState.page=page;pixabayState.hasMore=d.data.has_more;
       pixabayState.mediaType=mediaType;
       var results=document.getElementById('pixabayResults');results.replaceChildren();
       var isVideo=mediaType==='video',items=isVideo?d.data.videos:d.data.photos;
@@ -786,7 +786,7 @@
       });
       document.getElementById('pixabayPage').textContent='Page '+page;
       pixabayStatus(items.length?'Sélectionnez les médias à ajouter.':
-        page*12<d.data.total?'Aucun résultat sur cette page. Essayez la page suivante.':'Aucun résultat. Essayez d’autres mots-clés ou filtres.');
+        pixabayState.hasMore?'Aucun résultat sur cette page. Essayez la page suivante.':'Aucun résultat. Essayez d’autres mots-clés ou filtres.');
     }catch(e){pixabayStatus(e.message||'Recherche impossible.',true);}
     finally{pixabayState.busy=false;syncPixabayButtons();}
   }
