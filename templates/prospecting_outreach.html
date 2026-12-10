@@ -60,7 +60,7 @@
               {% if job.body and (job.body|length > 140 or '\n' in job.body) %}
               <details class="prospectingOutreachMessage">
                 <summary>
-                  <span class="prospectingOutreachPreview" dir="auto">{{ job.body.split()|join(' ')|truncate(140, killwords=true, leeway=0) }}</span>
+                  <span class="prospectingOutreachPreview prospectingOutreachText" dir="auto">{{ job.body|truncate(140, killwords=true, leeway=0) }}</span>
                   <span class="prospectingOutreachClose">{{ t('common.close') }}</span>
                 </summary>
                 <p class="prospectingOutreachText" dir="auto">{{ job.body }}</p>

@@ -554,7 +554,7 @@ async def save_message(request: Request, campaign_id: UUID, csrf: str = Form(),
                 SELECT 1 FROM public.linkedin_prospecting_messages AS delivery
                 WHERE delivery.campaign_id=contact.campaign_id AND delivery.profile_slug=contact.profile_slug
                   AND delivery.status IN ('pending', 'sent', 'unknown')
-            )''', campaign_id, single, message.strip())
+            )''', campaign_id, single, normalize_outreach_text(message))
     return notice('message_saved' if updated != 'UPDATE 0' else 'message_unavailable',
                   campaign_id, single if detail else None, section=section)
 
@@ -624,8 +624,8 @@ async def draft_messages(request: Request, campaign_id: UUID, csrf: str = Form()
         account = await connected_account(conn, user)
         contacts = await conn.fetch('''SELECT profile_slug, display_name, headline, location
             FROM public.linkedin_prospecting_contacts c WHERE campaign_id=$1 AND ignored_at IS NULL
-              AND (added_at IS NOT NULL OR (is_qualified AND ($3::uuid IS NULL OR qualification_run_id=$3)))
-              AND profile_slug=ANY($2::text[]) ORDER BY profile_slug''', campaign_id, slugs, campaign.get('search_run_id'))
+              AND added_at IS NOT NULL
+              AND profile_slug=ANY($2::text[]) ORDER BY profile_slug''', campaign_id, slugs)
     if not account:
         return notice('not_connected', campaign_id, destination)
     if len(contacts) != len(slugs):
@@ -660,16 +660,13 @@ async def draft_messages(request: Request, campaign_id: UUID, csrf: str = Form()
         i, message = item.get('index'), item.get('text')
         if type(i) is int and 0 <= i < len(contacts) and isinstance(message, str) and 0 < len(message.strip()) <= 3000:
             drafts.setdefault(contacts[i]['profile_slug'],
-                              prospecting_queue.signed_draft(message.strip(), account.get('signature') or ''))
+                              prospecting_queue.signed_draft(normalize_outreach_text(message), account.get('signature') or ''))
     if len(drafts) != len(contacts):
         return notice('draft_failed', campaign_id, destination)
     async with get_pool().acquire() as conn:
         await conn.executemany('''UPDATE public.linkedin_prospecting_contacts AS contact SET draft_message=$3
             WHERE campaign_id=$1 AND profile_slug=$2 AND ignored_at IS NULL
-              AND (added_at IS NOT NULL OR (is_qualified AND EXISTS (
-                SELECT 1 FROM public.linkedin_prospecting_campaigns c WHERE c.id=contact.campaign_id
-                AND (c.search_run_id IS NULL OR c.search_run_id=contact.qualification_run_id)
-              ))) AND NOT EXISTS (
+              AND added_at IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM public.linkedin_prospecting_messages AS delivery
                 WHERE delivery.campaign_id=contact.campaign_id AND delivery.profile_slug=contact.profile_slug
                   AND delivery.status IN ('pending', 'sent', 'unknown')
@@ -690,7 +687,8 @@ async def message_suggestion(request, *, mode, campaign, contact, current, tone,
         'conversation': history,
     }
     try:
-        draft = await asyncio.wait_for(ai.suggest_prospecting_message(mode, context, locale), timeout=50)
+        draft = normalize_outreach_text(
+            await asyncio.wait_for(ai.suggest_prospecting_message(mode, context, locale), timeout=50))
         limit = 300 if mode == 'invitation' else 3000
         if len(draft) > limit:
             raise ai.AIGenerationError('Prospecting suggestion exceeds field length')
@@ -714,12 +712,12 @@ async def suggest_contact_message(
         if profile_slug:
             contact = await conn.fetchrow('''SELECT c.display_name, c.headline, c.company FROM public.linkedin_prospecting_contacts c
                 WHERE c.campaign_id=$1 AND c.profile_slug=$2 AND c.ignored_at IS NULL
-                  AND (c.added_at IS NOT NULL OR (c.is_qualified AND ($3::uuid IS NULL OR c.qualification_run_id=$3)))
-                  AND ($4='invitation' OR NOT EXISTS (
+                  AND c.added_at IS NOT NULL
+                  AND ($3='invitation' OR NOT EXISTS (
                     SELECT 1 FROM public.linkedin_prospecting_messages m
                     WHERE m.campaign_id=c.campaign_id AND m.profile_slug=c.profile_slug
                       AND m.status IN ('pending','sent','unknown')
-                  ))''', campaign_id, profile_slug, campaign.get('search_run_id'), mode)
+                  ))''', campaign_id, profile_slug, mode)
             if contact is None:
                 raise HTTPException(404)
         elif mode != 'invitation':

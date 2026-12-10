@@ -132,13 +132,13 @@
           <div data-grid-width="145" data-grid-hidden>{{ t('prospecting.location') }}</div>
           <div data-grid-width="150" data-grid-hidden>{{ t('prospecting.industry') }}</div>
           <div data-grid-width="135" data-grid-hidden {% if added %}data-grid-sort="Descending"{% endif %}>{{ t('prospecting.date_added' if added else 'prospecting.date_found') }}</div>
-          <div data-grid-no-filter data-grid-no-sort data-grid-no-search data-grid-width="260">{{ t('prospecting.personalized_message') }}</div>
+          {% if added or ignored %}<div data-grid-no-filter data-grid-no-sort data-grid-no-search data-grid-width="260">{{ t('prospecting.personalized_message') }}</div>{% endif %}
           <div data-grid-action data-grid-width="112">{{ t('common.actions') }}</div>
         </div>
         <div data-grid-rows>
           {% for contact in rows %}
           {% set message_status = t('prospecting.message_ready') if not contact.status and contact.draft_message else t('prospecting.status.' ~ (contact.status or 'new')) %}
-          {% set status_label = t('prospecting.ignored') if ignored else (message_status if added or contact.draft_message else t('prospecting.suggestions')) %}
+          {% set status_label = t('prospecting.ignored') if ignored else (message_status if added else t('prospecting.suggestions')) %}
           {% set relation_label = t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) %}
           {% set sort_date = (contact.added_at or contact.discovered_at) if added else (contact.discovered_at or contact.added_at) %}
           {% set opaque = is_opaque_linkedin_id(contact.profile_slug) %}
@@ -170,14 +170,16 @@
             <div>{{ contact.industry|default('') }}</div>
             <div data-grid-value="{{ sort_date.isoformat() if sort_date else '' }}">{% if sort_date %}<time datetime="{{ sort_date.isoformat() }}">{{ sort_date.strftime('%Y-%m-%d') }}</time>{% endif %}</div>
             {% set locked = ignored or contact.status in ['pending', 'sent', 'unknown'] %}
+            {% if added or ignored %}
             <div>
               <div class="prospectingHook prospectingMessageEditor" data-message-editor>
-                <textarea name="message:{{ contact.profile_slug }}" rows="3" maxlength="3000" aria-label="{{ t('prospecting.personalized_message') }} · {{ contact.display_name }}" placeholder="{{ t('prospecting.hook_pending') }}" {% if locked %}readonly{% endif %}>{{ contact.draft_message|default('') }}</textarea>
-                {% if not locked %}
+                <textarea name="message:{{ contact.profile_slug }}" rows="3" maxlength="3000" aria-label="{{ t('prospecting.personalized_message') }} · {{ contact.display_name }}" {% if locked %}readonly{% else %}placeholder="{{ t('prospecting.hook_pending') }}"{% endif %}>{{ contact.draft_message|default('') }}</textarea>
+                {% if not locked and account and configured %}
                 {{ suggestion_icon(endpoint ~ '/message-suggestion', t('prospecting.outreach.suggest_message'), contact.profile_slug) }}
                 {% endif %}
               </div>
             </div>
+            {% endif %}
             <div>
               <div class="prospectingRowActions">
                 <button class="prospectingRowTrigger" type="button" popovertarget="{{ menu_id }}"
@@ -200,7 +202,7 @@
                       <button type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/send">{{ t('prospecting.prepare.message') }}</button>
                       {% endif %}
                     {% endif %}
-                    {% if not locked %}
+                    {% if added and not locked %}
                     <button type="submit" name="single" value="{{ contact.profile_slug }}" formaction="{{ endpoint }}/save-message">{{ t('prospecting.save_message') }}</button>
                     {% endif %}
                   {% endif %}

@@ -335,30 +335,44 @@
 
 <div class="modalOverlay" id="pixabayModal" role="dialog" aria-modal="true" aria-labelledby="pixabayTitle">
   <div class="modal pixabayModalBox">
-    <div class="modalTop"><div><h2 id="pixabayTitle">Médias Pixabay</h2></div>
-      <button type="button" class="modalClose" aria-label="Fermer" onclick="window.closePixabay()">×</button>
+    <div class="pixabayHeader">
+      <h2 id="pixabayTitle">Médias Pixabay</h2>
+      <button type="button" class="pixabayClose" aria-label="Fermer" onclick="window.closePixabay()">×</button>
     </div>
-    <div class="modalBody">
+    <div class="pixabayBody">
       <form id="pixabaySearchForm" class="pixabaySearchForm">
-        <label for="pixabayQuery">Recherche liée au post</label>
-        <input type="search" id="pixabayQuery" maxlength="100" placeholder="Ex. équipe, bureau, nature…" required>
-        <label for="pixabayMediaType">Type</label>
-        <select id="pixabayMediaType"><option value="image">Photos</option><option value="video">Vidéos</option></select>
-        <label id="pixabayOrientationLabel" for="pixabayOrientation">Orientation</label>
-        <select id="pixabayOrientation"><option value="all">Toutes</option><option value="horizontal">Paysage</option><option value="vertical">Portrait</option></select>
-        <div id="pixabayImageFormat" class="pixabaySearchForm">
-          <label for="pixabayRatio">Ratio</label>
-          <select id="pixabayRatio"><option value="all">Tous</option><option>16:9</option><option>9:16</option><option>1:1</option><option>4:5</option><option>4:3</option></select>
+        <div class="pixabayField">
+          <label for="pixabayQuery">Mots-clés</label>
+          <div class="pixabaySearchRow">
+            <input type="search" id="pixabayQuery" maxlength="100" placeholder="Ex. réunion d’équipe" required>
+            <button type="submit" class="pixabayButton pixabayPrimary pixabaySearchButton" id="pixabaySearchBtn">
+              <span class="pixabaySearchIcon" aria-hidden="true"></span>Rechercher
+            </button>
+          </div>
         </div>
-        <button type="submit" class="mediaBtn" id="pixabaySearchBtn">Rechercher</button>
+        <div class="pixabayFilters">
+          <div class="pixabayField">
+            <label for="pixabayMediaType">Type de média</label>
+            <select id="pixabayMediaType"><option value="image">Photos</option><option value="video">Vidéos</option></select>
+          </div>
+          <div class="pixabayField" id="pixabayOrientationField">
+            <label for="pixabayOrientation">Orientation</label>
+            <select id="pixabayOrientation"><option value="all">Toutes</option><option value="horizontal">Paysage</option><option value="vertical">Portrait</option></select>
+          </div>
+          <div class="pixabayField" id="pixabayImageFormat">
+            <label for="pixabayRatio">Ratio</label>
+            <select id="pixabayRatio"><option value="all">Tous</option><option>16:9</option><option>9:16</option><option>1:1</option><option>4:5</option><option>4:3</option></select>
+          </div>
+        </div>
       </form>
       <div id="pixabaySuggestions" class="pixabaySuggestions" aria-label="Recherches suggérées pour ce post"></div>
-      <p class="mediaFieldHelp">Sélectionnez plusieurs suggestions pour les combiner, puis cliquez sur Rechercher. Cliquez à nouveau sur une suggestion pour la retirer.</p>
-      <p>Source <a href="https://pixabay.com/" target="_blank" rel="noopener noreferrer">Pixabay</a> · <a href="https://pixabay.com/service/license-summary/" target="_blank" rel="noopener noreferrer">Licence des contenus</a></p>
       <div id="pixabayStatus" role="status" aria-live="polite"></div>
       <div id="pixabayResults" class="pixabayResults"></div>
-      <div class="pixabayPagination"><button type="button" class="mediaDownload" id="pixabayPrev" disabled>Précédent</button><span id="pixabayPage"></span><button type="button" class="mediaDownload" id="pixabayNext" disabled>Suivant</button></div>
-      <div class="modalActions"><button type="button" class="modalCancel" onclick="window.closePixabay()">Fermer</button><button type="button" class="modalConfirm" id="pixabayImportBtn" disabled>Ajouter la sélection</button></div>
+      <nav class="pixabayPagination" aria-label="Pages des résultats" hidden><button type="button" class="pixabayButton" id="pixabayPrev" disabled>Précédent</button><span id="pixabayPage"></span><button type="button" class="pixabayButton" id="pixabayNext" disabled>Suivant</button></nav>
+    </div>
+    <div class="pixabayFooter">
+      <div class="pixabayAttribution"><a href="https://pixabay.com/" target="_blank" rel="noopener noreferrer">Pixabay</a><a href="https://pixabay.com/service/license-summary/" target="_blank" rel="noopener noreferrer">Licence des contenus</a></div>
+      <button type="button" class="pixabayButton pixabayPrimary" id="pixabayImportBtn" disabled>Ajouter la sélection</button>
     </div>
   </div>
 </div>

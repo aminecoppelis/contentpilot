@@ -252,7 +252,7 @@
   "prospecting.added": "Contacts ajoutés",
   "prospecting.add_one": "Ajouter",
   "prospecting.select_all": "Tout sélectionner",
-  "prospecting.hook_pending": "Accroche indisponible pour le moment",
+  "prospecting.hook_pending": "Rédigez ou générez un message",
   "prospecting.search_status.idle": "Brouillon",
   "prospecting.search_status.queued": "En attente",
   "prospecting.search_status.running": "Recherche en cours",

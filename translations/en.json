@@ -252,7 +252,7 @@
   "prospecting.added": "Contacts added",
   "prospecting.add_one": "Add",
   "prospecting.select_all": "Select all",
-  "prospecting.hook_pending": "Hook currently unavailable",
+  "prospecting.hook_pending": "Write or generate a message",
   "prospecting.search_status.idle": "Draft",
   "prospecting.search_status.queued": "Queued",
   "prospecting.search_status.running": "Searching",

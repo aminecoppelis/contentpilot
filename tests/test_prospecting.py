@@ -308,6 +308,7 @@ def test_prospect_selection_can_be_ignored_restored_and_exported():
 
 
 def test_linkedin_send_distinguishes_unipile_and_provider_rejections(caplog):
+    message = 'Bonjour,\n\nUne question  pour vous.\n\nMerci !'
     upstream = AsyncMock(side_effect=[
         unipile.UnipileError.from_response(httpx.Response(400, json={
             'type': code,
@@ -318,12 +319,12 @@ def test_linkedin_send_distinguishes_unipile_and_provider_rejections(caplog):
     ])
     with patch.object(unipile, 'get_profile', AsyncMock(return_value={'id': 'ACoExample'})), \
          patch.object(unipile, 'request', upstream), patch.object(unipile, 'uses_v2', return_value=True):
-        first = asyncio.run(prospecting.send_to_profile('acc_example', 'example', 'Bonjour'))
-        second = asyncio.run(prospecting.send_to_profile('acc_example', 'example', 'Bonjour'))
+        first = asyncio.run(prospecting.send_to_profile('acc_example', 'example', message))
+        second = asyncio.run(prospecting.send_to_profile('acc_example', 'example', message))
     assert first == ('failed', 'unipile_invalid_parameters', 400)
     assert second == ('failed', 'linkedin_invalid_parameters', 400)
     upstream.assert_awaited_with('POST', 'acc_example/inboxes/CLASSIC_PRIMARY/chats/send',
-                                 json={'users_ids': 'ACoExample', 'text': 'Bonjour'})
+                                 json={'users_ids': 'ACoExample', 'text': message})
     assert 'version=v2 type=api/invalid_parameters req_id=req_example fields=users_ids' in caplog.text
     for private_value in ('private recipient', 'acc_example', 'ACoExample', 'Bonjour'):
         assert private_value not in caplog.text
@@ -441,7 +442,7 @@ def test_missing_search_photo_is_fetched_from_the_full_linkedin_profile():
     assert conn.execute.await_args.args[1:] == (campaign_id, 'contact-ia', url)
 
 
-def test_search_keeps_linkedin_results_when_both_ai_steps_fail():
+def test_search_keeps_linkedin_results_when_keyword_and_scoring_steps_fail():
     job = {'id': uuid4(), 'target': 'Responsable IA B2B', 'goal': 'Discovery call', 'offer': 'Assessment',
            'unipile_account_id': 'acc_example', 'search_keywords': '', 'search_locale': 'fr'}
     first = {'type': 'individual', 'public_identifier': 'contact-ia', 'display_name': 'Contact IA',
@@ -455,23 +456,21 @@ def test_search_keeps_linkedin_results_when_both_ai_steps_fail():
          patch.object(unipile, 'search_contacts', search), \
          patch.object(prospecting.ai, 'prospecting_keywords', AsyncMock(side_effect=ai_error)), \
          patch.object(prospecting.ai, 'rank_prospecting_contacts', AsyncMock(side_effect=ai_error)), \
-         patch.object(prospecting.ai, 'draft_prospecting_messages', AsyncMock(side_effect=[
-             ai_error, [{'index': 0, 'text': 'Bonjour, échangeons sur votre équipe IA.'}],
-         ])):
+         patch.object(prospecting.ai, 'draft_prospecting_messages', AsyncMock()) as draft:
         asyncio.run(prospecting_cron.search_campaign(job))
+    draft.assert_not_awaited()
     assert [call.kwargs['cursor'] for call in search.await_args_list] == [None, 'next']
     assert [call.kwargs['stage'] for call in state.await_args_list if 'stage' in call.kwargs] == [
-        'discovery', 'preparation', 'scoring', 'drafting',
-        'discovery', 'preparation', 'scoring', 'drafting',
+        'discovery', 'preparation', 'scoring',
+        'discovery', 'preparation', 'scoring',
     ]
     first_row = state.await_args_list[1].kwargs['profiles'][0]
     assert first_row[1] == 'contact-ia'
     assert first_row[-1] == first['public_picture_url']
-    assert state.await_args_list[-2].kwargs['profiles'][0][-2:] == ('Bonjour, échangeons sur votre équipe IA.', '')
-    assert state.await_args.kwargs == {'status': 'done', 'result': 'matches_partial_hooks'}
+    assert state.await_args.kwargs == {'status': 'done', 'result': 'matches_ready'}
 
 
-def test_search_criteria_limit_scoring_and_drafting_to_eligible_profiles():
+def test_search_criteria_limit_scoring_to_eligible_profiles():
     job = {'id': uuid4(), 'unipile_account_id': 'acc_example', 'search_keywords': 'mairie',
            'target': 'Mairies', 'goal': 'Échange', 'offer': 'Conseil', 'search_locale': 'fr',
            'search_max_profiles': 3, 'search_min_score': 60, 'search_criteria': 'France',
@@ -484,7 +483,7 @@ def test_search_criteria_limit_scoring_and_drafting_to_eligible_profiles():
     ], 'next_cursor': 'next'})
     rank = AsyncMock(return_value=[{'index': 0, 'score': 59, 'reason': 'Écart'},
                                    {'index': 1, 'score': 60, 'reason': 'Correspond'}])
-    draft = AsyncMock(return_value=[{'index': 1, 'text': 'Bonjour'}])
+    draft = AsyncMock()
     state = AsyncMock(return_value=True)
     with patch.object(prospecting_cron, 'set_search_state', state), \
          patch.object(unipile, 'search_contacts', search), \
@@ -495,11 +494,10 @@ def test_search_criteria_limit_scoring_and_drafting_to_eligible_profiles():
     search.assert_awaited_once()
     assert rank.await_args.args[0] == 'Mairies\nFrance'
     assert len(rank.await_args.args[1]) == 2
-    assert [profile['index'] for profile in draft.await_args.args[1]] == [1]
+    draft.assert_not_awaited()
     saved = state.await_args_list[-2].kwargs
     assert saved['qualified'] == {'qualified'}
     assert [row[1] for row in saved['profiles']] == ['excluded', 'below-threshold', 'qualified']
-    assert saved['profiles'][-1][-2] == 'Bonjour'
 
 
 def test_search_requires_named_employer_even_without_score_threshold():
@@ -513,7 +511,7 @@ def test_search_requires_named_employer_even_without_score_threshold():
         {'public_identifier': 'matching-headline', 'headline': 'Chef de projet chez Coppelis | IT'},
     ]})
     state = AsyncMock(return_value=True)
-    analysis = AsyncMock(return_value=({}, {}))
+    analysis = AsyncMock(return_value={})
     with patch.object(prospecting_cron, 'set_search_state', state), \
          patch.object(unipile, 'search_contacts', search), \
          patch.object(prospecting_cron, 'analyse_contacts', analysis):
@@ -542,7 +540,7 @@ def test_append_search_skips_previous_contacts_and_keeps_looking_on_later_pages(
                    {'public_identifier': 'over-cap'}]},
     ])
     state = AsyncMock(return_value=True)
-    analysis = AsyncMock(return_value=({}, {0: 'Bonjour', 1: 'Bonjour'}))
+    analysis = AsyncMock(return_value={})
     with patch.object(prospecting_cron, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
          patch.object(prospecting_cron, 'set_search_state', state), \
          patch.object(unipile, 'search_contacts', search), \
@@ -581,7 +579,7 @@ def test_empty_automatic_search_retries_individual_job_titles():
     with patch.object(prospecting_cron, 'set_search_state', state), \
          patch.object(unipile, 'search_contacts', search), \
          patch.object(prospecting.ai, 'prospecting_keywords', AsyncMock(return_value='"maire" OR "adjoint au maire"')), \
-         patch.object(prospecting_cron, 'analyse_contacts', AsyncMock(return_value=({}, {0: 'Bonjour'}))):
+         patch.object(prospecting_cron, 'analyse_contacts', AsyncMock(return_value={})):
         asyncio.run(prospecting_cron.search_campaign(job))
 
     assert [call.args[1] for call in search.await_args_list] == ['"maire" OR "adjoint au maire"', 'maire', 'adjoint au maire']
@@ -810,8 +808,10 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert 'result=search_queued' in searched.headers['location']
         page = client.get(f'{base}?lang=en')
         assert page.status_code == 200
-        assert all(label in page.text for label in ('Suggested profiles', 'Campaign contacts', 'Jean Test', 'A personalized opening'))
-        assert 'name="message:jean-test"' in page.text
+        assert all(label in page.text for label in ('Suggested profiles', 'Campaign contacts', 'Jean Test'))
+        assert 'name="message:jean-test"' not in page.text
+        assert 'A personalized opening' not in page.text
+        assert '/draft-messages' not in page.text
         assert f'class="prospectingName" href="{base}/prospects/jean-test">Jean Test</a>' in page.text
         assert page.text.count('popovertarget="prospect-actions-1"') == 1
         assert f'value="jean-test" formaction="{base}/contacts"' in page.text
@@ -822,6 +822,7 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         contacts_page = client.get(added.headers['location'] + '&lang=en')
         assert contacts_page.status_code == 200
         assert 'name="message:marie-test"' in contacts_page.text
+        assert '/draft-messages' in contacts_page.text
         assert 'name="message:jean-test"' not in contacts_page.text
         assert 'data-grid-view="prospecting_contacts"' in contacts_page.text
         assert 'data-grid-hidden data-grid-sort="Descending">Date added' in contacts_page.text
@@ -829,14 +830,18 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert 'id="prospect-actions-1" popover data-prospect-menu' in contacts_page.text
         assert f'value="marie-test" formaction="{base}/send"' in contacts_page.text
         assert 'href="https://www.linkedin.com/in/marie-test"' in contacts_page.text
-        message = {**form, 'submission_id': str(uuid4()), 'message:jean-test': 'Hello Jean', 'message:marie-test': 'Hello Marie'}
+        body = 'Hello Marie,\n\nI have a  question for you.\n\nThanks!'
+        message = {**form, 'submission_id': str(uuid4()), 'message:jean-test': 'Hello Jean', 'message:marie-test': body}
         rejected = client.post(base + '/send', data={**message, 'slugs': 'jean-test'}, follow_redirects=False)
         assert 'result=pick_contacts' in rejected.headers['location']
         client.cookies.set(prospecting.get_settings().session_cookie_name, 'test-session-cookie')
         selection = {**message, 'slugs': 'marie-test'}
         preview = client.post(base + '/send', data=selection, follow_redirects=False)
+        assert f'<textarea hidden name="message:marie-test">\n{body}</textarea>' in preview.text
         send.assert_not_awaited()
-        accepted = client.post(base + '/send', data={**selection, 'confirmation': confirmation_token(preview)}, follow_redirects=False)
+        accepted = client.post(base + '/send', data={
+            **selection, 'message:marie-test': body.replace('\n', '\r\n'), 'confirmation': confirmation_token(preview),
+        }, follow_redirects=False)
         assert 'result=batch_processed' in accepted.headers['location']
         drafted = client.post(base + '/draft-messages', data={**form, 'slugs': 'marie-test'}, follow_redirects=False)
         assert 'result=message_drafts_ready' in drafted.headers['location']
@@ -856,4 +861,4 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
     assert conn.executemany.await_args.args[1] == [(campaign_id, 'marie-test', 'Hello Marie, I noticed your experience.')]
     assert message_drafts.await_args.args[1] == [{'index': 0, 'first_name': 'Marie', 'headline': 'B2B strategy', 'location': 'Paris'}]
     send.assert_awaited_once()
-    assert send.await_args.args[-3:] == (['marie-test'], {'marie-test': 'Hello Marie'}, campaign_id)
+    assert send.await_args.args[-3:] == (['marie-test'], {'marie-test': body}, campaign_id)

@@ -48,7 +48,7 @@
     {% else %}<p>{{ t('prospecting.unranked') }}</p>{% endif %}
   </section>
   <section class="card prospectingCard">
-    <h2>{{ t('prospecting.personalized_message') }}</h2>
+    {% if contact.added_at %}<h2>{{ t('prospecting.personalized_message') }}</h2>{% endif %}
     {% if result in ['message_saved', 'message_unavailable', 'message_drafts_ready', 'draft_failed', 'brief_required', 'not_connected', 'pick_contacts', 'personalized_messages_required'] %}
       <p role="status">{{ t('prospecting.result.' ~ result) }}</p>
     {% endif %}
@@ -56,11 +56,12 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="single" value="{{ contact.profile_slug }}">
       <input type="hidden" name="submission_id" value="{{ submission_id }}">
+      {% if contact.added_at %}
       <label for="prospect-message">{{ t('prospecting.personalized_message') }}</label>
       <div class="prospectingMessageEditor" data-message-editor>
         <textarea id="prospect-message" name="message:{{ contact.profile_slug }}" rows="6" maxlength="3000"
                   data-prospect-message aria-describedby="prospect-message-count" {% if locked or contact.ignored_at %}readonly{% endif %}>{{ contact.draft_message }}</textarea>
-        {% if not locked and not contact.ignored_at %}
+        {% if can_outreach and not locked %}
         {{ suggestion_icon(endpoint ~ '/message-suggestion', t('prospecting.outreach.suggest_message'), contact.profile_slug) }}
         {% endif %}
       </div>
@@ -86,6 +87,7 @@
       {% endif %}
       {% if can_outreach and connected and not locked %}
       <button class="btn btn-primary" type="submit" formaction="{{ endpoint }}/send">{{ t('prospecting.prepare.message') }}</button>
+      {% endif %}
       {% endif %}
       {% if not contact.added_at and not contact.ignored_at %}
       <button class="btn" type="submit" formaction="{{ endpoint }}/contacts">{{ t('prospecting.add_one') }}</button>

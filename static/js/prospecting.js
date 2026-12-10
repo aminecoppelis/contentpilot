@@ -208,11 +208,11 @@
       const selected = rows.filter(row => row.checkbox.checked);
       const single = data.get('single');
       data.delete('slugs');
-      rows.forEach(row => data.delete(row.message.name));
+      rows.forEach(row => { if (row.message) data.delete(row.message.name); });
       selected.forEach(row => data.append('slugs', row.checkbox.value));
-      if (/\/(contacts|send|save-message)$/.test(submitPath || new URL(form.action).pathname)) {
+      if (/\/(send|save-message)$/.test(submitPath || new URL(form.action).pathname)) {
         const recipients = single ? rows.filter(row => row.checkbox.value === single) : selected;
-        recipients.forEach(row => data.append(row.message.name, row.message.value));
+        recipients.forEach(row => { if (row.message) data.append(row.message.name, row.message.value); });
       }
     });
     form.addEventListener('change', event => {

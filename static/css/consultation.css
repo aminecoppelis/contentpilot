@@ -304,22 +304,68 @@ body{background:#f7f8fa}
 .actions{margin-top:12px;padding-top:12px}.reviewNote{border-radius:10px;background:#fafbfc}
 @media(max-width:760px){.card{padding:13px}.postReady,.mediaSection{padding:11px}.mediaHeader{align-items:flex-start;flex-direction:column}.mediaHeaderActions{width:100%}.mediaHeaderActions>*{flex:1}.mediaActionRow .mediaUiBtn{flex:1}.h1{font-size:28px}}
 
-.pixabayModalBox{width:min(960px,96vw);max-height:90vh;overflow:auto}
-.pixabaySearchForm{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.pixabaySearchForm input{flex:1;min-width:180px;padding:10px;border:1px solid #cbd5e1;border-radius:8px}
-#pixabayImageFormat[hidden]{display:none}
-.pixabayResults{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:16px 0}
-.pixabayPhoto{border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;background:#fff}
-.pixabayPhoto label{display:block;cursor:pointer}.pixabayPhoto img{display:block;width:100%;height:145px;object-fit:cover}
-.pixabayPhoto video{display:block;width:100%;height:145px;background:#111827}
-.pixabayPhoto label span{display:flex;align-items:center;gap:8px;padding:10px}
-.pixabayPhoto input{width:18px;height:18px;accent-color:#2563eb}
-.pixabayPhoto:has(input:checked){outline:3px solid #2563eb}
-.pixabayPhoto>a{display:block;padding:0 10px 10px;color:#2563eb;font-size:12px}
-.pixabayPagination{display:flex;align-items:center;justify-content:center;gap:16px}
-.pixabaySuggestions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-.pixabaySuggestions button[aria-pressed="true"]{background:#2563eb!important;border-color:#2563eb!important;color:#fff!important}
-#pixabayStatus{margin-top:12px}#pixabayStatus.error{color:#b91c1c}
+#pixabayModal{align-items:center}
+.pixabayModalBox{
+  --pixabay-primary:#244fc1;
+  --pixabay-border:#dbe3ee;
+  display:flex;flex-direction:column;width:min(960px,100%);max-height:calc(100dvh - 40px);
+  overflow:hidden;padding:0;border-radius:20px;scrollbar-gutter:auto
+}
+.pixabayHeader,.pixabayFooter{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 24px;background:#fff}
+.pixabayHeader{border-bottom:1px solid var(--pixabay-border)}
+.pixabayFooter{border-top:1px solid var(--pixabay-border)}
+.pixabayClose,.pixabayButton{
+  display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;
+  padding:0 15px;border:1px solid var(--pixabay-border);border-radius:10px;
+  background:#fff;color:#24324a;font:inherit;font-size:14px;font-weight:700;cursor:pointer
+}
+.pixabayClose{width:44px;padding:0;font-size:23px;font-weight:500;line-height:1}
+.pixabayClose:hover,.pixabayButton:not(:disabled):hover{background:#eff4fc;border-color:#aabbd4}
+.pixabayButton:disabled{background:#edf1f7;color:#52637c;cursor:not-allowed}
+.pixabayPrimary:not(:disabled){background:var(--pixabay-primary);border-color:var(--pixabay-primary);color:#fff}
+.pixabayPrimary:not(:disabled):hover{background:#193b99;border-color:#193b99}
+.pixabayModalBox :focus-visible{outline:2px solid #2859d0;outline-offset:3px}
+.pixabayBody{min-height:0;overflow:auto;overscroll-behavior:contain;padding:20px 24px;background:#f8fafc}
+.pixabaySearchForm,.pixabayField{display:grid;gap:8px;min-width:0}
+.pixabaySearchForm{gap:14px}
+.pixabayField label{font-size:13px;font-weight:700;color:#334155}
+.pixabaySearchRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.pixabayField input,.pixabayField select{
+  width:100%;min-width:0;min-height:44px;padding:0 12px;border:1px solid #b9c7d9;border-radius:10px;
+  background:#fff;color:#15233d;font:inherit;font-size:14px
+}
+.pixabayField select:disabled{background:#edf1f7;color:#52637c}
+.pixabayField[hidden],.pixabayPagination[hidden]{display:none}
+.pixabayFilters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:12px}
+.pixabaySearchIcon{position:relative;width:14px;height:14px;border:2px solid currentColor;border-radius:50%;margin-inline-end:3px}
+.pixabaySearchIcon::after{content:"";position:absolute;right:-5px;bottom:-3px;width:6px;height:2px;border-radius:2px;background:currentColor;transform:rotate(45deg)}
+.pixabaySuggestions,.pixabayAttribution{display:flex;flex-wrap:wrap;gap:8px 12px}
+.pixabaySuggestions:not(:empty){margin-top:14px}
+.pixabaySuggestions .pixabayButton{min-height:36px;border-radius:20px;font-size:13px;padding:0 12px}
+.pixabaySuggestions button[aria-pressed="true"]{background:#e8efff;border-color:#668de8;color:#183d99}
+.pixabayAttribution{font-size:12px}
+.pixabayAttribution a,.pixabayPhoto>a{color:#244ca7}
+#pixabayStatus:not(:empty){margin-top:14px;font-size:13px;color:#475569}
+#pixabayStatus.error{color:#991b1b;background:#fff1f2;border-radius:8px;padding:9px 12px}
+.pixabayResults:not(:empty){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,185px),1fr));gap:14px;margin-top:16px}
+.pixabayPhoto{border:1px solid var(--pixabay-border);border-radius:12px;overflow:hidden;background:#fff}
+.pixabayPhoto:hover{border-color:#9eb0ca}
+.pixabayPhoto:has(input:checked){border-color:#2859d0;box-shadow:0 0 0 2px #2859d0}
+.pixabayPhoto label{display:block;cursor:pointer}
+.pixabayPhoto img,.pixabayPhoto video{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;background:#e8eef5}
+.pixabayPhoto video{background:#0f172a}
+.pixabayPhoto label span{display:flex;align-items:center;gap:8px;padding:10px;font-size:13px;font-weight:650}
+.pixabayPhoto input{flex:none;width:17px;height:17px;margin:0;accent-color:var(--pixabay-primary)}
+.pixabayPhoto>a{display:block;padding:0 10px 10px;font-size:12px;overflow-wrap:anywhere}
+.pixabayPagination{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:16px;font-size:13px;color:#475569}
+@media(max-width:520px){
+  #pixabayModal{padding:10px}
+  .pixabayModalBox{max-height:calc(100dvh - 20px)}
+  .pixabayHeader,.pixabayBody,.pixabayFooter{padding:14px}
+  .pixabaySearchRow{grid-template-columns:1fr}
+  .pixabayFooter{flex-wrap:wrap}
+  .pixabayFooter .pixabayPrimary{margin-inline-start:auto}
+}
 #youtubeFields{margin-top:16px;padding:16px;border:1px solid var(--line,#e2e8f0);border-radius:14px;min-width:0}
 #youtubeFields[hidden]{display:none!important}
 #youtubeFields legend{font-weight:800;padding:0 6px}

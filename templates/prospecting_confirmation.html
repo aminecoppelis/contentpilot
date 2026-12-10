@@ -30,7 +30,14 @@
     <form method="post" action="{{ action }}" class="prospectingActions">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="confirmation" value="{{ confirmation }}">
-      {% for name, value in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+      {% for name, value in fields %}
+        {% if value is string and '\n' in value %}
+          <textarea hidden name="{{ name }}">
+{{ value }}</textarea>
+        {% else %}
+          <input type="hidden" name="{{ name }}" value="{{ value }}">
+        {% endif %}
+      {% endfor %}
       {% if recipients and quota.limit %}
         <p>{{ t('prospecting.outreach.schedule_note') }}</p>
         {% if needs_spread %}<label><input type="checkbox" name="spread" value="true" required> {{ t('prospecting.outreach.spread') }}</label>{% endif %}
