@@ -1,4 +1,5 @@
 {
+  "published.overdue": "Просрочено",
   "prospecting.selected_count": "Выбрано {count}",
   "prospecting.status.pending": "В работе или требует проверки",
   "prospecting.status.sent": "Отправлено",

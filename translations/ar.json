@@ -1,4 +1,5 @@
 {
+  "published.overdue": "متأخر",
   "prospecting.selected_count": "تم تحديد {count}",
   "prospecting.status.pending": "قيد المعالجة أو المراجعة",
   "prospecting.status.sent": "تم الإرسال",

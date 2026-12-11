@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-{% from "partials/network_badges.html" import history_publication_badges, published_network_logo %}
 {% block title %}Posts publiés · Post Generator{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/published.css">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/published.css?v=3">{% endblock %}
 {% block content %}
 <section class="header">
   <div class="eyebrow">{{ t('published.eyebrow') }}</div>
@@ -11,10 +10,6 @@
           title="{{ t('common.filtered_count') }}"
           aria-label="{{ t('common.filtered_count') }} : {{ total }}">{{ total }}</span>
   </div>
-  <p class="sub">{{ t('published.subtitle') }}</p>
-  {% with panel_id='publishedStatusFilter', base_path='/published' %}
-    {% include "partials/status_filter.html" %}
-  {% endwith %}
 </section>
 
 <div id="publishedBulkToolbar" class="publishedBulkToolbar" hidden>
@@ -31,39 +26,15 @@
         <input id="publishedSelectAll" type="checkbox" aria-label="{{ t('published.select_all') }}"
                title="{{ t('published.select_all') }}"></th>
       <th>{{ t('published.table.post') }}</th><th>{{ t('strat.table.network') }}</th><th>{{ t('common.status') }}</th><th>{{ t('strat.table.last_modified') }}</th>
-      <th>{{ t('posts.list.table.created_by') }}</th><th>{{ t('history.table.published_by') }}</th><th>{{ t('published.table.scheduled') }}</th><th>{{ t('published.table.published') }}</th><th>{{ t('published.table.error') }}</th>
+      <th>{{ t('posts.list.table.created_by') }}</th><th>{{ t('history.table.published_by') }}</th><th>{{ t('published.table.scheduled') }}</th><th>{{ t('published.table.published') }}</th>
+      <th class="publishedTechnicalError" data-grid-hidden>{{ t('published.table.error') }}</th>
     </tr></thead>
     <tbody id="publishedTableBody">
-    {% for r in rows %}
-      <tr>
-        <td class="publishedBulkCell">
-          <input class="publishedRowCheck" type="checkbox" value="{{ r.publication_id }}"
-                 aria-label="{{ t('published.select_row') }}"></td>
-        <td><b>{{ r.idea_title or '' }}</b><div class="mini">{{ r.publication_id }}</div></td>
-        <td>{{ published_network_logo(r.platform, r.platform_label, r.publication_type or '') }}</td>
-        <td><span class="status {{ r.status }}">{{ t('post.status.scheduled') if r.status == 'scheduled' else r.status_label }}</span></td>
-        <td>{{ r.last_modified }}</td>
-        <td>{% if r.created_by_name %}<span class="personCell" title="{{ r.created_by_name }}">
-            <span class="personAvatar">{{ r.created_by_initials }}</span></span>
-            {% else %}<span class="personEmpty">-</span>{% endif %}</td>
-        <td>{% if r.published_by_name %}<span class="personCell" title="{{ r.published_by_name }}">
-            <span class="personAvatar">{{ r.published_by_initials }}</span></span>
-            {% else %}<span class="personEmpty">-</span>{% endif %}</td>
-        <td>{{ r.scheduled_label or '—' }}</td>
-        <td>{{ r.published_label or '—' }}</td>
-        <td>
-          {% if r.error_message %}
-            <button type="button" class="publishedErrorDetailsBtn"
-                    data-error-title="{{ r.idea_title or t('published.table.post') }}"
-                    data-error-status="{{ t('post.status.scheduled') if r.status == 'scheduled' else r.status_label }}"
-                    data-publication-id="{{ r.publication_id }}"
-                    data-error-message="{{ r.error_message }}">{{ t('published.view_error') }}</button>
-          {% else %}<span class="publishedNoError">—</span>{% endif %}
-        </td>
-      </tr>
+    {% if rows %}
+      {% include "posts/_published_rows.html" %}
     {% else %}
       <tr class="publishedEmptyRow"><td colspan="10">{{ t('published.empty') }}</td></tr>
-    {% endfor %}
+    {% endif %}
     </tbody>
   </table>
 </section>

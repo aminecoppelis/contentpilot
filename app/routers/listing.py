@@ -201,17 +201,20 @@ async def get_history_list_page(request: Request, offset: int = 0, filter: str |
 PUBLISHED_SQL = """
 SELECT
     pp.id::text AS publication_id, pp.platform, pp.publication_type, pp.status, pp.scheduled_at,
+    COALESCE(pp.status = 'scheduled' AND pp.scheduled_at < now(), false) AS is_overdue,
     COALESCE(pp.updated_at, pp.created_at) AS last_modified_at,
     COALESCE(pp.error_message, pp.response ->> 'error') AS error_message,
     pp.published_at,
     pp.response->'provider_response'->>'url' AS video_url,
     pp.response->'provider_response'->>'id' AS video_id,
     pp.upload_bytes, pp.upload_total_bytes,
-    pi.title AS idea_title,
+    pi.title AS idea_title, pi.id::text AS idea_id, pr.id::text AS request_id,
     cu.first_name || ' ' || cu.last_name AS created_by_name,
     pu.first_name || ' ' || pu.last_name AS published_by_name
 FROM public.post_publications pp
-LEFT JOIN public.post_ideas pi ON pi.id = pp.idea_id
+LEFT JOIN public.post_ideas pi ON pi.id = pp.idea_id AND pi.workspace_id = pp.workspace_id
+LEFT JOIN public.post_requests pr ON pr.id = pi.request_id AND pr.workspace_id = pp.workspace_id
+    AND pi.deleted_at IS NULL AND pr.deleted_at IS NULL
 LEFT JOIN public.app_users cu ON cu.id = pi.user_id
 LEFT JOIN public.app_users pu ON pu.id = pp.published_by
 WHERE pp.workspace_id = $1::uuid

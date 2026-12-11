@@ -9,12 +9,16 @@
 .publishedBulkDeleteBtn{border:1px solid #fecaca!important;background:#fff1f2!important;color:#b91c1c!important;
   border-radius:12px;padding:9px 14px;font:inherit;font-weight:900;cursor:pointer}
 .publishedBulkDeleteBtn:disabled{opacity:.55;cursor:not-allowed}
-.publishedErrorDetailsBtn{appearance:none;border:1px solid #fecaca;background:#fff1f2;color:#b91c1c;
-  border-radius:10px;padding:8px 11px;font:inherit;font-size:12px;font-weight:900;cursor:pointer;
-  transition:background .16s ease,border-color .16s ease,transform .16s ease}
-.publishedErrorDetailsBtn:hover{background:#fee2e2;border-color:#fca5a5;transform:translateY(-1px)}
-.publishedErrorDetailsBtn:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(239,68,68,.16)}
-.publishedNoError{color:#94a3b8}
+.publishedStatusCell{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.publishedErrorDetailsBtn{appearance:none;border:0;background:transparent;color:var(--danger-ink);
+  border-radius:4px;padding:2px 0;font:inherit;font-weight:650;text-align:start;text-decoration:underline;cursor:pointer}
+.publishedErrorDetailsBtn:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+table[data-grid-view="publications"] .publishedTechnicalError{display:none}
+.publishedPostLink{font-weight:650}
+.has-sidebar .status.publishedOverdue{
+  background:var(--warn-tint)!important;color:var(--warn-ink)!important;
+  border-color:color-mix(in srgb,var(--warn) 30%,transparent)!important;
+}
 .publishedErrorModal{position:fixed;inset:0;z-index:30000;display:none;align-items:center;justify-content:center;
   padding:22px;background:rgba(15,23,42,.62);backdrop-filter:blur(8px)}
 .publishedErrorModal.isOpen{display:flex}

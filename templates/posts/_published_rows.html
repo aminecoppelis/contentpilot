@@ -1,15 +1,37 @@
-{% from "partials/network_badges.html" import history_publication_badges, published_network_logo %}
+{% from "partials/network_badges.html" import published_network_logo %}
 {% for r in rows %}
+{% set title = r.idea_title or t('published.table.post') %}
+{% set label = t('published.overdue') if r.is_overdue else (t('post.status.scheduled') if r.status == 'scheduled' else r.status_label) %}
 <tr>
   <td class="publishedBulkCell"><input class="publishedRowCheck" type="checkbox" value="{{ r.publication_id }}" aria-label="{{ t('published.select_row') }}"></td>
-  <td><b>{{ r.idea_title or '' }}</b><div class="mini">{{ r.publication_id }}</div>{% if r.platform == 'youtube' and r.status == 'published' and r.video_id %}<a href="https://www.youtube.com/watch?v={{ r.video_id|urlencode }}" target="_blank" rel="noopener noreferrer">{{ t('yt.open') }}</a>{% elif r.platform == 'youtube' and r.upload_total_bytes %}<div>{{ r.upload_bytes }} / {{ r.upload_total_bytes }} {{ t('yt.bytes') }}</div>{% endif %}</td>
+  <td data-grid-value="{{ title }} {{ r.publication_id }}">
+    {% if r.request_id and r.idea_id %}
+    <a class="publishedPostLink" href="/app/posts/view?request_id={{ r.request_id }}&amp;idea_id={{ r.idea_id }}">{{ title }}</a>
+    {% else %}
+    <b>{{ r.idea_title or r.publication_id }}</b>
+    {% endif %}
+    {% if r.platform == 'youtube' and r.status == 'published' and r.video_id %}
+    <div><a href="https://www.youtube.com/watch?v={{ r.video_id|urlencode }}" target="_blank" rel="noopener noreferrer">{{ t('yt.open') }}</a></div>
+    {% elif r.platform == 'youtube' and r.upload_total_bytes %}
+    <div>{{ r.upload_bytes }} / {{ r.upload_total_bytes }} {{ t('yt.bytes') }}</div>
+    {% endif %}
+  </td>
   <td>{{ published_network_logo(r.platform, r.platform_label, r.publication_type or '') }}</td>
-  <td><span class="status {{ r.status }}">{{ t('post.status.scheduled') if r.status == 'scheduled' else r.status_label }}</span></td>
+  <td data-grid-value="{{ label }}">
+    <div class="publishedStatusCell">
+      <span class="status {{ 'publishedOverdue' if r.is_overdue else r.status }}">{{ label }}</span>
+      {% if r.error_message %}
+      <button type="button" class="publishedErrorDetailsBtn" aria-haspopup="dialog" aria-controls="publishedErrorModal"
+              data-error-title="{{ title }}" data-error-status="{{ label }}" data-publication-id="{{ r.publication_id }}"
+              data-error-message="{{ r.error_message }}">{{ t('published.view_error') }}</button>
+      {% endif %}
+    </div>
+  </td>
   <td>{{ r.last_modified }}</td>
   <td>{% if r.created_by_name %}<span class="personCell" title="{{ r.created_by_name }}"><span class="personAvatar">{{ r.created_by_initials }}</span></span>{% else %}<span class="personEmpty">-</span>{% endif %}</td>
   <td>{% if r.published_by_name %}<span class="personCell" title="{{ r.published_by_name }}"><span class="personAvatar">{{ r.published_by_initials }}</span></span>{% else %}<span class="personEmpty">-</span>{% endif %}</td>
   <td>{{ r.scheduled_label or '—' }}</td>
   <td>{{ r.published_label or '—' }}</td>
-  <td>{% if r.error_message %}<button type="button" class="publishedErrorDetailsBtn" data-error-title="{{ r.idea_title or t('published.table.post') }}" data-error-status="{{ t('post.status.scheduled') if r.status == 'scheduled' else r.status_label }}" data-publication-id="{{ r.publication_id }}" data-error-message="{{ r.error_message }}">{{ t('published.view_error') }}</button>{% else %}<span class="publishedNoError">—</span>{% endif %}</td>
+  <td class="publishedTechnicalError" data-grid-value="{{ r.error_message or '' }}">{{ r.error_message|truncate(160) if r.error_message else '—' }}</td>
 </tr>
 {% endfor %}
