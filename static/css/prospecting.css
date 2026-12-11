@@ -83,6 +83,18 @@
 .prospectingSelection button { margin: 0; }
 .prospectingBulk { padding: .75rem; margin-block: .25rem .5rem; border: 1px solid var(--line); border-radius: .75rem; }
 .prospectingBulk .prospectingActions button { margin-block-start: 0; }
+.prospectingNextStep { display: inline-block; font-weight: 600; }
+.prospectingNextStep:is([data-step=reply], [data-step=contact], [data-step=add]) { color: var(--brand); }
+.prospectingNextStep:is([data-step=draft], [data-step=retry]) { color: var(--text); }
+.prospectingSelectionReview { margin-block-end: .7rem; }
+.prospectingSelectionReview p { margin: 0; font-weight: 600; }
+.prospectingSelectionReview summary { width: fit-content; margin-block-start: .4rem; cursor: pointer; color: var(--brand); }
+.prospectingMissingDrafts { display: flex; flex-wrap: wrap; gap: .35rem .75rem; list-style: none; padding: 0; margin: .4rem 0 0; }
+.prospectingMissingDrafts .prospectingDraftLink { margin: 0; padding: .2rem 0; border: 0; background: transparent; color: var(--brand); font: inherit; text-decoration: underline; cursor: pointer; }
+.prospectingDraftDialog { width: min(34rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); color: var(--text); box-sizing: border-box; }
+.prospectingDraftDialog::backdrop { background: rgba(15, 23, 42, .5); }
+.prospectingDraftDialog h3 { margin-block-start: 0; }
+.prospectingDraftDialog .prospectingMessageEditor { margin-block: .4rem .8rem; }
 .prospectingOutreachTabs { margin-block: 1rem; }
 .prospectingPage [data-grid-rows] > div { padding: .75rem; border-block-end: 1px solid var(--line); }
 .prospectingPage [data-grid-rows] > div > div:empty { display: none; }

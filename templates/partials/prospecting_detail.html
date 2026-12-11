@@ -95,11 +95,35 @@
       <button class="btn" type="button" data-prospect-pick="clear">{{ t('prospecting.clear_selection') }}</button>
     </div>
     <div class="prospectingBulk" data-prospect-bulk>
+      {% if added and account and configured %}
+      <div class="prospectingSelectionReview" data-message-review
+           data-ready-label="{{ t('prospecting.selection.ready', count='{count}') }}"
+           data-missing-label="{{ t('prospecting.selection.missing', count='{count}') }}"
+           data-blocked-label="{{ t('prospecting.selection.blocked', count='{count}') }}">
+        <p data-message-counts role="status"></p>
+        <details data-missing-drafts open hidden>
+          <summary>{{ t('prospecting.selection.complete_drafts') }}</summary>
+          <ul class="prospectingMissingDrafts" data-draft-list></ul>
+        </details>
+      </div>
+      <dialog class="prospectingDraftDialog" data-draft-dialog aria-labelledby="selected-draft-title">
+        <h3 id="selected-draft-title" data-draft-title></h3>
+        <label for="selected-draft-text">{{ t('prospecting.outreach.message_text') }}</label>
+        <div class="prospectingMessageEditor" data-message-editor>
+          <textarea id="selected-draft-text" data-draft-text maxlength="3000" rows="6" dir="auto" autofocus></textarea>
+          {{ suggestion_icon(endpoint ~ '/message-suggestion', t('prospecting.outreach.suggest_message')) }}
+        </div>
+        <div class="prospectingActions">
+          <button type="button" class="btn btn-primary" data-apply-draft>{{ t('prospecting.selection.use_draft') }}</button>
+          <button type="button" class="btn secondary" data-close-draft>{{ t('common.cancel') }}</button>
+        </div>
+      </dialog>
+      {% endif %}
       <div class="prospectingActions">
         {% if added and account and configured %}
         <button class="btn" type="submit" formaction="{{ endpoint }}/draft-messages" data-limit-selection>{{ t('prospecting.draft_messages') }}</button>
         <button class="btn" type="submit" formaction="{{ endpoint }}/invitations" data-limit-selection>{{ t('prospecting.prepare.invitations') }}</button>
-        <button class="btn btn-primary" type="submit" data-limit-selection>{{ t('prospecting.prepare.messages') }}</button>
+        <button class="btn btn-primary" type="submit" data-limit-selection data-review-messages>{{ t('prospecting.prepare.messages') }}</button>
         {% elif not added and not ignored %}
         <button class="btn btn-primary" type="submit">{{ t('prospecting.add_contacts') }}</button>
         {% endif %}
@@ -127,7 +151,7 @@
           <div data-grid-control data-grid-width="68">{{ t('prospecting.select') }}</div>
           <div data-grid-width="205">{{ t('prospecting.contact_profile') }}</div>
           <div data-grid-type="number" data-grid-width="115" {% if not added %}data-grid-sort="Descending"{% endif %}>{{ t('prospecting.score') }}</div>
-          <div data-grid-width="130">{{ t('common.status') }}</div>
+          <div data-step-column data-grid-width="170">{{ t('prospecting.next_step') }}</div>
           <div data-grid-width="150" data-grid-hidden>{{ t('prospecting.invitation.label') }}</div>
           <div data-grid-width="145" data-grid-hidden>{{ t('prospecting.location') }}</div>
           <div data-grid-width="150" data-grid-hidden>{{ t('prospecting.industry') }}</div>
@@ -137,12 +161,36 @@
         </div>
         <div data-grid-rows>
           {% for contact in rows %}
-          {% set message_status = t('prospecting.message_ready') if not contact.status and contact.draft_message else t('prospecting.status.' ~ (contact.status or 'new')) %}
-          {% set status_label = t('prospecting.ignored') if ignored else (message_status if added else t('prospecting.suggestions')) %}
           {% set relation_label = t('prospecting.invitation.' ~ (contact.invitation_status or 'new')) %}
           {% set sort_date = (contact.added_at or contact.discovered_at) if added else (contact.discovered_at or contact.added_at) %}
           {% set opaque = is_opaque_linkedin_id(contact.profile_slug) %}
           {% set menu_id = 'prospect-actions-' ~ loop.index %}
+          {% set delivery_label = message_blocked_statuses.get(contact.status) %}
+          {% set locked = ignored or opaque or delivery_label %}
+          {% set draft = contact.draft_message|default('', true)|trim %}
+          {% if ignored %}
+            {% set step, label = 'ignored', t('prospecting.next.ignored') %}
+          {% elif not added %}
+            {% set step, label = 'add', t('prospecting.next.add') %}
+          {% elif contact.reply_job_id %}
+            {% set step, label = 'reply', t('prospecting.next.reply') %}
+          {% elif opaque %}
+            {% set step, label = 'blocked', t('prospecting.next.profile') %}
+          {% elif delivery_label %}
+            {% set step, label = 'delivery', t(delivery_label) %}
+          {% elif not account or not configured %}
+            {% set step, label = 'connect', t('prospecting.next.connect') %}
+          {% elif contact.invitation_status == 'invited' %}
+            {% set step, label = 'invitation', t('prospecting.next.invitation') %}
+          {% elif contact.invitation_in_progress or contact.invitation_status in ['sending', 'unknown'] %}
+            {% set step, label = 'invitation', t('prospecting.next.invitation_progress') %}
+          {% elif not draft or draft|length > 3000 %}
+            {% set step, label = 'draft', t('prospecting.next.draft') %}
+          {% elif contact.status == 'failed' %}
+            {% set step, label = 'retry', t('prospecting.next.retry') %}
+          {% else %}
+            {% set step, label = 'contact', t('prospecting.next.contact') %}
+          {% endif %}
           <div data-prospect-row>
             <div><input type="checkbox" name="slugs" value="{{ contact.profile_slug }}" aria-label="{{ contact.display_name }}"></div>
             <div data-grid-value="{{ contact.display_name }} {{ contact.headline }} {{ contact.company|default('') }}">
@@ -164,12 +212,18 @@
             <div data-grid-value="{{ contact.relevance if contact.reason else '' }}">
               {% if contact.reason %}<strong class="prospectScore prospectScore--{{ 'high' if contact.relevance >= 75 else ('medium' if contact.relevance >= 60 else 'low') }}">{{ contact.relevance }}/100</strong><div class="prospectScoreReason">{{ contact.reason }}</div>{% else %}{{ t('prospecting.unranked') }}{% endif %}
             </div>
-            <div data-grid-value="{{ status_label }}">{{ status_label }}{% if added %}<small>{{ relation_label }}</small>{% endif %}</div>
+            <div>
+              {% if step == 'reply' %}
+              <a class="prospectingNextStep" data-step="reply" href="/app/prospecting/outreach/{{ contact.reply_job_id }}/compose?tab=todo&amp;campaign_view=true">{{ label }}</a>
+              {% else %}
+              <span class="prospectingNextStep" data-step="{{ step }}"
+                    {% if step in ['draft', 'contact', 'retry'] %}data-draft-label="{{ t('prospecting.next.draft') }}" data-ready-label="{{ t('prospecting.next.retry' if contact.status == 'failed' else 'prospecting.next.contact') }}" data-ready-step="{{ 'retry' if contact.status == 'failed' else 'contact' }}"{% endif %}>{{ label }}</span>
+              {% endif %}
+            </div>
             <div>{{ relation_label }}</div>
             <div>{{ contact.location }}</div>
             <div>{{ contact.industry|default('') }}</div>
             <div data-grid-value="{{ sort_date.isoformat() if sort_date else '' }}">{% if sort_date %}<time datetime="{{ sort_date.isoformat() }}">{{ sort_date.strftime('%Y-%m-%d') }}</time>{% endif %}</div>
-            {% set locked = ignored or contact.status in ['pending', 'sent', 'unknown'] %}
             {% if added or ignored %}
             <div>
               <div class="prospectingHook prospectingMessageEditor" data-message-editor>

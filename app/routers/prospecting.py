@@ -37,6 +37,28 @@ CampaignSection = Literal['suggestions', 'contacts', 'ignored']
 CONFIRMATION_TTL = 900
 photo_requests = asyncio.Semaphore(3)
 
+CONTACT_DELIVERY = """LEFT JOIN LATERAL (
+  SELECT messages.status FROM (
+    SELECT m.status,m.created_at FROM public.linkedin_prospecting_messages m
+    WHERE m.campaign_id=c.campaign_id AND m.profile_slug=c.profile_slug
+    UNION ALL
+    SELECT j.status,j.created_at FROM public.linkedin_outreach_jobs j
+    WHERE j.campaign_id=c.campaign_id AND j.profile_slug=c.profile_slug
+      AND j.account_id=a.unipile_account_id AND j.kind='message'
+      AND j.status NOT IN ('cancelled','skipped')
+  ) messages
+  ORDER BY (messages.status IN ('queued','paused','sending','pending','sent','unknown')) DESC,
+    messages.created_at DESC LIMIT 1
+) delivery ON true"""
+CONTACT_MESSAGE_BLOCKED = {
+    'pending': 'prospecting.status.pending',
+    'sent': 'prospecting.status.sent',
+    'unknown': 'prospecting.status.unknown',
+    'queued': 'prospecting.outreach.status.queued',
+    'paused': 'prospecting.outreach.status.paused',
+    'sending': 'prospecting.outreach.status.sending',
+}
+
 OUTREACH_FOLLOW_UP = """a.unipile_account_id IS NOT NULL AND j.status='sent' AND (
   (j.kind='invitation' AND j.accepted_at IS NOT NULL
     AND (j.campaign_id IS NULL OR (c.added_at IS NOT NULL AND c.ignored_at IS NULL))
@@ -357,14 +379,21 @@ async def render_page(request, user, result, campaign_id=None, brief=None, view=
         account = await connected_account(conn, user)
         campaigns = await campaign_statistics(conn, user, campaign_id) if view != 'new' else []
         campaign = await owned_campaign(conn, user, campaign_id) if campaign_id else None
-        contacts = await conn.fetch('''SELECT c.*, delivery.status, invitation.status AS invitation_status
-            FROM public.linkedin_prospecting_contacts c LEFT JOIN LATERAL (
-              SELECT status FROM public.linkedin_prospecting_messages m
-              WHERE m.campaign_id=c.campaign_id AND m.profile_slug=c.profile_slug
-              ORDER BY created_at DESC LIMIT 1
-            ) delivery ON true
+        contacts = await conn.fetch(f'''SELECT c.*,delivery.status,invitation.status AS invitation_status,reply.id AS reply_job_id,
+            EXISTS (SELECT 1 FROM public.linkedin_outreach_jobs j WHERE j.campaign_id=c.campaign_id
+              AND j.profile_slug=c.profile_slug AND j.account_id=a.unipile_account_id
+              AND j.kind='invitation' AND j.status IN ('queued','paused','sending','unknown')) AS invitation_in_progress
+            FROM public.linkedin_prospecting_contacts c
+            LEFT JOIN public.linkedin_prospecting_accounts a ON a.unipile_account_id=$2
+            {CONTACT_DELIVERY}
             LEFT JOIN public.linkedin_prospecting_invitations invitation
                 ON invitation.provider_id=c.provider_id AND invitation.account_id=$2
+            LEFT JOIN LATERAL (
+                SELECT j.id FROM public.linkedin_outreach_jobs j WHERE j.campaign_id=c.campaign_id
+                  AND j.profile_slug=c.profile_slug AND j.account_id=a.unipile_account_id
+                  AND j.kind='message' AND ({OUTREACH_FOLLOW_UP})
+                ORDER BY j.replied_at DESC,j.id DESC LIMIT 1
+            ) reply ON true
             WHERE c.campaign_id=$1 AND (c.ignored_at IS NOT NULL OR c.added_at IS NOT NULL OR (c.is_qualified AND
                 ($3::uuid IS NULL OR c.qualification_run_id=$3)))
             ORDER BY relevance DESC, display_name, profile_slug''',
@@ -382,6 +411,7 @@ async def render_page(request, user, result, campaign_id=None, brief=None, view=
         'csrf': form_token(request, user), 'submission_id': uuid4(),
         'result': result, 'max_recipients': MAX_RECIPIENTS,
         'campaigns': campaigns, 'campaign': campaign, 'contacts': contacts,
+        'message_blocked_statuses': CONTACT_MESSAGE_BLOCKED,
         'is_opaque_linkedin_id': unipile.is_opaque_linkedin_id,
         'brief': brief or {},
         'view': view, 'section': section,
@@ -966,31 +996,33 @@ async def send_campaign(request: Request, campaign_id: UUID, csrf: str = Form(),
     if len(slugs) > MAX_RECIPIENTS:
         return notice('too_many_profiles', campaign_id)
     form = await request.form()
-    messages = {}
-    for slug in slugs:
-        text = form.get(f'message:{slug}')
-        if not isinstance(text, str) or not 0 < len(text.strip()) <= 3000:
-            return notice('personalized_messages_required', campaign_id)
-        messages[slug] = normalize_outreach_text(text)
     async with get_pool().acquire() as conn:
         await owned_campaign(conn, user, campaign_id)
-        eligible = await conn.fetch('''SELECT c.profile_slug, c.display_name, m.status AS blocked_status
-            FROM public.linkedin_prospecting_contacts c LEFT JOIN public.linkedin_prospecting_messages m
-              ON m.campaign_id=c.campaign_id AND m.profile_slug=c.profile_slug
-              AND m.status IN ('pending','sent','unknown')
+        eligible = await conn.fetch(f'''SELECT c.profile_slug,c.display_name,delivery.status
+            FROM public.linkedin_prospecting_contacts c
+            LEFT JOIN public.linkedin_prospecting_accounts a ON a.user_id=$3::uuid AND a.workspace_id=$4::uuid
+            {CONTACT_DELIVERY}
             WHERE c.campaign_id=$1 AND c.added_at IS NOT NULL AND c.ignored_at IS NULL
-              AND c.profile_slug=ANY($2::text[])''', campaign_id, slugs)
+              AND c.profile_slug=ANY($2::text[])''', campaign_id, slugs, user.id, user.active_workspace_id)
         if len(eligible) != len(slugs):
             return notice('pick_contacts', campaign_id)
         account = await connected_account(conn, user)
     if not account:
         return notice('not_connected', campaign_id)
     contacts = {row['profile_slug']: row for row in eligible}
-    blocked = [{'name': contacts[slug].get('display_name') or slug,
-                'status': 'prospecting.status.' + contacts[slug]['blocked_status']}
-               for slug in slugs if contacts[slug].get('blocked_status')]
-    slugs = [slug for slug in slugs if not contacts[slug].get('blocked_status')]
-    messages = {slug: messages[slug] for slug in slugs}
+    blocked, messages = [], {}
+    for slug in slugs:
+        reason = CONTACT_MESSAGE_BLOCKED.get(contacts[slug].get('status'))
+        if unipile.is_opaque_linkedin_id(slug):
+            reason = 'prospecting.delivery_reason.invalid_profile'
+        if reason:
+            blocked.append({'name': contacts[slug].get('display_name') or slug, 'status': reason})
+            continue
+        message = form.get(f'message:{slug}')
+        if not isinstance(message, str) or not 0 < len(message.strip()) <= 3000:
+            return notice('personalized_messages_required', campaign_id, section='contacts')
+        messages[slug] = normalize_outreach_text(message)
+    slugs = list(messages)
     review = await outreach_confirmation(
         request, user, csrf, account, campaign_id, confirmation=confirmation, kind='message',
         payload={'submission_id': str(submission_id), 'slugs': slugs,

@@ -741,6 +741,43 @@ def test_send_is_scoped_to_the_active_account_and_deduplicates_the_same_submissi
     assert enqueue.await_args.kwargs == {'spread': True}
 
 
+def test_campaign_preflight_excludes_an_already_queued_contact_without_a_draft():
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='test@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    campaign_id = uuid4()
+    conn = AsyncMock()
+    conn.fetchrow.side_effect = [{'id': campaign_id}, {'unipile_account_id': 'account_id', 'display_name': 'Sender'}]
+    conn.fetch.return_value = [
+        {'profile_slug': 'marie', 'display_name': 'Marie', 'status': None},
+        {'profile_slug': 'alice', 'display_name': 'Alice', 'status': 'queued'},
+    ]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    quota = AsyncMock(return_value={'remaining': 3, 'limit': 10, 'timezone': 'Europe/Paris'})
+    enqueue = AsyncMock()
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(prospecting.prospecting_queue, 'quota_for', quota), \
+         patch.object(prospecting.prospecting_queue, 'enqueue', enqueue):
+        client.cookies.set(prospecting.get_settings().session_cookie_name, 'test-session')
+        response = client.post(f'/app/prospecting/campaigns/{campaign_id}/send?lang=fr', data={
+            'csrf': 'test-csrf', 'submission_id': str(uuid4()), 'slugs': ['marie', 'alice'],
+            'message:marie': 'Bonjour Marie',
+        }, follow_redirects=False)
+
+    assert response.status_code == 200 and confirmation_token(response)
+    assert 'Alice · En attente' in response.text
+    assert 'name="slugs" value="marie"' in response.text
+    assert 'name="slugs" value="alice"' not in response.text
+    enqueue.assert_not_awaited()
+
+
 def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_sent():
     campaign_id = uuid4()
     user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='test@example.com',
@@ -814,6 +851,7 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert '/draft-messages' not in page.text
         assert f'class="prospectingName" href="{base}/prospects/jean-test">Jean Test</a>' in page.text
         assert page.text.count('popovertarget="prospect-actions-1"') == 1
+        assert 'Next step' in page.text and 'Add to campaign' in page.text
         assert f'value="jean-test" formaction="{base}/contacts"' in page.text
         assert 'src="https://media.licdn.com/dms/image/photo"' in page.text
         assert 'name="message:marie-test"' not in page.text
@@ -830,6 +868,9 @@ def test_campaign_suggestions_use_real_profiles_and_only_added_contacts_can_be_s
         assert 'id="prospect-actions-1" popover data-prospect-menu' in contacts_page.text
         assert f'value="marie-test" formaction="{base}/send"' in contacts_page.text
         assert 'href="https://www.linkedin.com/in/marie-test"' in contacts_page.text
+        assert 'Contact prospect' in contacts_page.text
+        assert 'data-message-review' in contacts_page.text
+        assert 'data-draft-dialog' in contacts_page.text
         body = 'Hello Marie,\n\nI have a  question for you.\n\nThanks!'
         message = {**form, 'submission_id': str(uuid4()), 'message:jean-test': 'Hello Jean', 'message:marie-test': body}
         rejected = client.post(base + '/send', data={**message, 'slugs': 'jean-test'}, follow_redirects=False)

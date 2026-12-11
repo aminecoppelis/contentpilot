@@ -34,9 +34,10 @@
     const csrf = button.form?.elements.namedItem('csrf')?.value;
     if (!field || field.readOnly || !csrf) return;
     const current = field.value;
+    const profileSlug = button.dataset.profileSlug;
     const body = new URLSearchParams({
       csrf, current,
-      profile_slug: button.dataset.profileSlug,
+      profile_slug: profileSlug,
       mode: button.dataset.suggestionMode,
       tone: button.form.elements.namedItem('tone')?.value || '',
     });
@@ -51,7 +52,7 @@
         window.pgToast?.(result.error || button.dataset.suggestionError, 'error');
         return;
       }
-      if (field.value !== current) {
+      if (field.value !== current || button.dataset.profileSlug !== profileSlug) {
         window.pgToast?.(button.dataset.suggestionEdited, 'info');
         return;
       }
@@ -162,28 +163,105 @@
 
   document.querySelectorAll('[data-prospect-table]').forEach(form => {
     const source = form.querySelector('[data-syncfusion-source]');
-    const rows = [...source.querySelectorAll('[data-prospect-row]')].map(row => ({
+    const stepColumn = [...source.querySelector('[data-grid-header]').children].findIndex(cell => cell.hasAttribute('data-step-column'));
+    const rows = [...source.querySelectorAll('[data-prospect-row]')].map((row, index) => ({
+      key: String(index),
       checkbox: row.querySelector('input[name="slugs"]'),
       message: row.querySelector('textarea'),
+      step: row.querySelector('[data-step]'),
     }));
     const selection = form.querySelector('[data-prospect-selected]');
     const bulk = form.querySelector('[data-prospect-bulk]');
     const limitNotice = bulk.querySelector('[data-prospect-limit]');
+    const review = bulk.querySelector('[data-message-review]');
+    const reviewButton = bulk.querySelector('[data-review-messages]');
+    const draftList = review?.querySelector('[data-draft-list]');
+    const counts = review?.querySelector('[data-message-counts]');
+    const dialog = bulk.querySelector('[data-draft-dialog]');
+    const draftText = dialog?.querySelector('[data-draft-text]');
+    const applyDraft = dialog?.querySelector('[data-apply-draft]');
+    let editingRow;
+    let previousMissing = [];
     let grid;
     let submitPath = '';
     document.addEventListener('pg:grid-ready', event => {
       if (event.detail.source === source) grid = event.detail.grid;
     });
 
+    function validDraft(field) {
+      const length = field.value.trim().length;
+      return length > 0 && length <= field.maxLength;
+    }
+
+    function updateReview(selected, exceeded) {
+      const editable = selected.filter(row => row.message && !row.message.readOnly);
+      const missing = editable.filter(row => !validDraft(row.message));
+      const ready = editable.length - missing.length;
+      const blocked = selected.length - editable.length;
+      const summary = [[review.dataset.readyLabel, ready], [review.dataset.missingLabel, missing.length]];
+      if (blocked) summary.push([review.dataset.blockedLabel, blocked]);
+      counts.textContent = summary.map(([label, count]) => label.replace('{count}', count)).join(' · ');
+      reviewButton.disabled = exceeded || !ready || missing.length > 0;
+      draftList.parentElement.hidden = !missing.length;
+      if (missing.length === previousMissing.length && missing.every((row, i) => row === previousMissing[i])) return;
+      previousMissing = missing;
+      draftList.replaceChildren(...missing.map(row => {
+        const item = document.createElement('li');
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'prospectingDraftLink';
+        link.textContent = row.checkbox.getAttribute('aria-label');
+        link.addEventListener('click', () => {
+          editingRow = row;
+          dialog.querySelector('[data-draft-title]').textContent = link.textContent;
+          dialog.querySelector('[data-message-suggestion]').dataset.profileSlug = row.checkbox.value;
+          draftText.value = row.message.value;
+          applyDraft.disabled = !validDraft(draftText);
+          dialog.showModal();
+        });
+        item.append(link);
+        return item;
+      }));
+    }
+
     function updateSelection() {
-      const count = rows.filter(row => row.checkbox.checked).length;
+      const selected = rows.filter(row => row.checkbox.checked);
+      const count = selected.length;
       selection.textContent = selection.dataset.label.replace('{count}', count);
       bulk.hidden = count === 0;
+      const exceeded = limitNotice && count > Number(limitNotice.dataset.prospectLimit);
       if (limitNotice) {
-        const exceeded = count > Number(limitNotice.dataset.prospectLimit);
         limitNotice.hidden = !exceeded;
         bulk.querySelectorAll('[data-limit-selection]').forEach(button => { button.disabled = exceeded; });
       }
+      if (review) updateReview(selected, exceeded);
+    }
+
+    rows.forEach(row => row.message?.addEventListener('input', () => {
+      if (row.step.dataset.draftLabel) {
+        const complete = validDraft(row.message);
+        const label = complete ? row.step.dataset.readyLabel : row.step.dataset.draftLabel;
+        if (row.step.textContent !== label) {
+          row.step.dataset.step = complete ? row.step.dataset.readyStep : 'draft';
+          row.step.textContent = label;
+          const record = grid?.dataSource.find(record => record.__key === row.key);
+          if (record) record[`c${stepColumn}`] = label;
+        }
+      }
+      if (row.checkbox.checked && review) updateSelection();
+    }));
+    if (dialog) {
+      draftText.addEventListener('input', () => { applyDraft.disabled = !validDraft(draftText); });
+      dialog.querySelector('[data-close-draft]').addEventListener('click', () => dialog.close());
+      applyDraft.addEventListener('click', () => {
+        if (!validDraft(draftText)) return;
+        dialog.close();
+        editingRow.message.value = draftText.value;
+        editingRow.message.dispatchEvent(new Event('input', { bubbles: true }));
+        const nextMissing = draftList.querySelector('button');
+        if (nextMissing) nextMissing.focus();
+        else if (!reviewButton.disabled) reviewButton.focus();
+      });
     }
 
     function pickedRows(scope) {
