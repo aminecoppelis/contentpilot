@@ -83,6 +83,19 @@ def profile_slug(value: str) -> str:
     return match[1]
 
 
+def linkedin_people_search_url(value: str) -> str:
+    value = value.strip()
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        raise ValueError('invalid LinkedIn search URL') from None
+    if (parts.scheme != 'https' or parts.netloc.lower() not in ('linkedin.com', 'www.linkedin.com')
+            or parts.path.rstrip('/') != '/search/results/people'
+            or any(char.isspace() or ord(char) < 32 for char in value)):
+        raise ValueError('invalid LinkedIn search URL')
+    return parts._replace(fragment='').geturl()
+
+
 async def request(method: str, path: str, **kwargs) -> dict:
     origin = api_origin()
     if not origin:
@@ -112,6 +125,20 @@ async def search_contacts(account_id: str, keywords: str, *, cursor: str | None 
     return await request('POST', 'linkedin/search', params={'account_id': account_id, 'limit': 10, **pagination},
                          json={'api': 'classic', 'category': 'people', 'keywords': keywords,
                                'network_distance': [1, 2, 3]})
+
+
+async def search_contacts_from_url(account_id: str, url: str, *, limit: int,
+                                   offset: int = 0, cursor: str | None = None) -> dict:
+    body = {'url': linkedin_people_search_url(url)}
+    params = {'limit': limit}
+    if cursor:
+        params['cursor'] = cursor
+    if uses_v2():
+        if offset and not cursor:
+            params['offset'] = offset
+        return await request('POST', f'{account_id}/linkedin/search', params=params, json=body)
+    params['account_id'] = account_id
+    return await request('POST', 'linkedin/search', params=params, json=body)
 
 
 async def get_profile(account_id: str, slug: str, *, detailed: bool = False) -> dict:

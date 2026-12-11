@@ -1,6 +1,7 @@
 {% if campaign %}
 {% from 'partials/prospecting_message_controls.html' import suggestion_icon with context %}
 {% set endpoint = '/app/prospecting/campaigns/' ~ campaign.id %}
+{% set url_mode = campaign.search_url|default('', true) %}
 {% set suggestions = contacts|rejectattr('ignored_at')|selectattr('added_at', 'equalto', none)|list %}
 {% set added_contacts = contacts|rejectattr('ignored_at')|selectattr('added_at', 'ne', none)|list %}
 {% set ignored_contacts = contacts|selectattr('ignored_at')|list %}
@@ -9,7 +10,7 @@
   <nav class="prospectingSections" aria-label="{{ t('prospecting.campaign_sections') }}">
     {% for mode, group in [('suggestions', suggestions), ('contacts', added_contacts), ('ignored', ignored_contacts)] %}
     <a class="btn" href="{{ endpoint }}?section={{ mode }}" {% if mode == section %}aria-current="page"{% endif %}>
-      {{ t('prospecting.' ~ mode) }} <span class="prospectingSectionCount">{{ group|length }}</span>
+      {{ t('prospecting.search_url.results' if mode == 'suggestions' and url_mode else 'prospecting.' ~ mode) }} <span class="prospectingSectionCount">{{ group|length }}</span>
     </a>
     {% endfor %}
     <a class="btn" href="/app/prospecting/outreach?campaign_id={{ campaign.id }}">{{ t('prospecting.outreach.title') }}</a>
@@ -19,9 +20,12 @@
   <p role="status"><span data-stat="status">{{ t('prospecting.search_status.' ~ campaign.search_status) }}</span>
     · <span data-stat="progress">{{ campaign.search_progress }}%</span>
     · {{ t('prospecting.found') }} <strong data-stat="found">{{ stats.found if stats else 0 }}</strong>
+    {% if not url_mode %}
     · {{ t('prospecting.reviewed') }} <strong data-stat="reviewed">{{ stats.reviewed|default(0) if stats else 0 }}</strong>
     · {{ t('prospecting.qualified') }} <strong data-stat="qualified">{{ stats.qualified|default(0) if stats else 0 }}</strong>
-    · {{ t('prospecting.excluded') }} <strong data-stat="excluded">{{ stats.excluded|default(0) if stats else 0 }}</strong></p>
+    · {{ t('prospecting.excluded') }} <strong data-stat="excluded">{{ stats.excluded|default(0) if stats else 0 }}</strong>
+    {% endif %}
+  </p>
   <progress data-meter value="{{ campaign.search_progress }}" max="100" aria-label="{{ t('prospecting.progress') }}" {% if campaign.search_status == 'idle' %}hidden{% endif %}></progress>
   <p role="status" data-stat="stage_label">{% if campaign.search_stage and campaign.search_status == 'running' %}{{ t('prospecting.stage.' ~ campaign.search_stage) }}{% endif %}</p>
   <p data-search-result>{% if campaign.search_result %}{{ t('prospecting.result.' ~ campaign.search_result) }}{% endif %}</p>
@@ -34,19 +38,32 @@
   {% if account and configured %}
   <form method="post" class="prospectingForm prospectingSearch" action="/app/prospecting/campaigns/{{ campaign.id }}/search" data-prospecting-search>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label for="prospecting-keywords">{{ t('prospecting.search_keywords') }}</label>
-    <input id="prospecting-keywords" name="keywords" type="text" maxlength="220" value="{{ campaign.search_keywords|default('') }}" placeholder="{{ t('prospecting.search_keywords_placeholder') }}">
-    <button class="btn btn-primary" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('prospecting.retry_search' if campaign.search_status in ['failed', 'stopped'] else 'prospecting.search') }}</button>
+    <label for="prospecting-search-url">{{ t('prospecting.search_url.label') }}</label>
+    <input id="prospecting-search-url" name="search_url" type="url" maxlength="8192" dir="ltr" required
+           value="{{ url_mode }}" placeholder="https://www.linkedin.com/search/results/people/…" aria-describedby="prospecting-search-url-hint">
+    <small id="prospecting-search-url-hint">{{ t('prospecting.search_url.hint', count=campaign.search_max_profiles|default(30)) }}</small>
+    <button class="btn btn-primary" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('prospecting.search_url.submit') }}</button>
     <span role="status" data-prospecting-progress hidden>{{ t('prospecting.search_progress') }}</span>
   </form>
-  {% if campaign.search_run_id %}
-  <form method="post" class="prospectingActions" action="{{ endpoint }}/search-more">
+  {% if campaign.search_run_id and (not url_mode or campaign.search_next_page) %}
+  <form method="post" class="prospectingActions" action="{{ endpoint }}/search-more" data-prospecting-search>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="btn" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>
-      {{ t('prospecting.search_more', count=campaign.search_max_profiles) }}
+      {{ t('prospecting.search_url.more' if url_mode else 'prospecting.search_more', count=campaign.search_max_profiles) }}
     </button>
+    <span role="status" data-prospecting-progress hidden>{{ t('prospecting.search_progress') }}</span>
   </form>
   {% endif %}
+  <details class="prospectingOptions">
+    <summary>{{ t('prospecting.search_url.keywords_mode') }}</summary>
+    <form method="post" class="prospectingForm prospectingSearch" action="{{ endpoint }}/search" data-prospecting-search>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="prospecting-keywords">{{ t('prospecting.search_keywords') }}</label>
+      <input id="prospecting-keywords" name="keywords" type="text" maxlength="220" value="{{ campaign.search_keywords|default('') }}" placeholder="{{ t('prospecting.search_keywords_placeholder') }}">
+      <button class="btn" type="submit" {% if campaign.search_status in ['queued', 'running'] %}disabled{% endif %}>{{ t('prospecting.search') }}</button>
+      <span role="status" data-prospecting-progress hidden>{{ t('prospecting.search_progress') }}</span>
+    </form>
+  </details>
   {% elif configured %}<p><a href="/app/prospecting#prospecting-account">{{ t('prospecting.connect') }}</a></p>
   {% else %}<p>{{ t('prospecting.result.configuration') }}</p>{% endif %}
   <details class="prospectingOptions">
@@ -82,7 +99,7 @@
 {% set ignored = section == 'ignored' %}
 {% set rows = added_contacts if added else (ignored_contacts if ignored else suggestions) %}
 <section class="card prospectingCard" aria-labelledby="prospecting-contact-section">
-  <h2 id="prospecting-contact-section">{{ t('prospecting.' ~ section) }}</h2>
+  <h2 id="prospecting-contact-section">{{ t('prospecting.search_url.results' if section == 'suggestions' and url_mode else 'prospecting.' ~ section) }}</h2>
 {% if rows %}
   <form class="prospectingForm" method="post" action="{{ endpoint }}/{{ 'ignore?restore=true' if ignored else ('send' if added else 'contacts') }}" data-prospect-table>
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -150,7 +167,7 @@
         <div data-grid-header hidden>
           <div data-grid-control data-grid-width="68">{{ t('prospecting.select') }}</div>
           <div data-grid-width="205">{{ t('prospecting.contact_profile') }}</div>
-          <div data-grid-type="number" data-grid-width="115" {% if not added %}data-grid-sort="Descending"{% endif %}>{{ t('prospecting.score') }}</div>
+          <div data-grid-type="number" data-grid-width="115" {% if url_mode and not added and not ignored %}data-grid-hidden{% elif not added %}data-grid-sort="Descending"{% endif %}>{{ t('prospecting.score') }}</div>
           <div data-step-column data-grid-width="170">{{ t('prospecting.next_step') }}</div>
           <div data-grid-width="150" data-grid-hidden>{{ t('prospecting.invitation.label') }}</div>
           <div data-grid-width="145" data-grid-hidden>{{ t('prospecting.location') }}</div>

@@ -333,10 +333,11 @@
 
   if (detail) {
     document.querySelector('main')?.addEventListener('input', () => { edited = true; });
-    const search = detail.querySelector('[data-prospecting-search]');
-    search?.addEventListener('submit', () => {
-      search.querySelector('button[type="submit"]').disabled = true;
-      search.querySelector('[data-prospecting-progress]').hidden = false;
+    detail.querySelectorAll('[data-prospecting-search]').forEach(search => {
+      search.addEventListener('submit', () => {
+        search.querySelector('button[type="submit"]').disabled = true;
+        search.querySelector('[data-prospecting-progress]').hidden = false;
+      });
     });
   }
   if (!detail && !dashboard && !tracked.size) return;

@@ -184,7 +184,7 @@ async def connected_account(conn, user):
 async def owned_campaign(conn, user, campaign_id):
     campaign = await conn.fetchrow('''SELECT id, name, target, goal, offer, search_keywords, search_status,
         search_progress, search_result, search_stage, search_criteria, search_exclusions,
-        search_max_profiles, search_min_score, search_run_id
+        search_max_profiles, search_min_score, search_run_id, search_url, search_next_page
         FROM public.linkedin_prospecting_campaigns
         WHERE id=$1 AND user_id=$2::uuid AND workspace_id=$3::uuid''', campaign_id, user.id, user.active_workspace_id)
     if not campaign:
@@ -396,8 +396,10 @@ async def render_page(request, user, result, campaign_id=None, brief=None, view=
             ) reply ON true
             WHERE c.campaign_id=$1 AND (c.ignored_at IS NOT NULL OR c.added_at IS NOT NULL OR (c.is_qualified AND
                 ($3::uuid IS NULL OR c.qualification_run_id=$3)))
-            ORDER BY relevance DESC, display_name, profile_slug''',
-            campaign_id, account['unipile_account_id'] if account else None, campaign.get('search_run_id')) if campaign else []
+            ORDER BY CASE WHEN $4::boolean AND c.qualification_run_id=$3 THEN c.search_position END NULLS LAST,
+                relevance DESC, display_name, profile_slug''',
+            campaign_id, account['unipile_account_id'] if account else None, campaign.get('search_run_id'),
+            bool(campaign.get('search_url'))) if campaign else []
         history = await conn.fetch('''SELECT m.profile_slug, m.status, m.created_at, m.failure_reason,
             m.upstream_status, c.display_name
             FROM public.linkedin_prospecting_messages m
@@ -499,8 +501,9 @@ async def update_campaign_brief(request: Request, campaign_id: UUID, csrf: str =
 
 @router.post('/prospecting/campaigns/{campaign_id}/search')
 async def search_campaign(request: Request, campaign_id: UUID, csrf: str = Form(),
-                          keywords: str = Form(default='', max_length=220), user=Depends(require_admin)):
-    return await queue_campaign_search(request, campaign_id, csrf, user, keywords=keywords.strip())
+                          keywords: str = Form(default='', max_length=220),
+                          search_url: str | None = Form(default=None, max_length=8192), user=Depends(require_admin)):
+    return await queue_campaign_search(request, campaign_id, csrf, user, keywords=keywords.strip(), search_url=search_url)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/search-more')
@@ -508,21 +511,33 @@ async def search_more(request: Request, campaign_id: UUID, csrf: str = Form(), u
     return await queue_campaign_search(request, campaign_id, csrf, user, append=True)
 
 
-async def queue_campaign_search(request, campaign_id, csrf, user, *, keywords='', append=False):
+async def queue_campaign_search(request, campaign_id, csrf, user, *, keywords='', search_url=None, append=False):
     check_form(request, user, csrf)
+    if search_url is not None:
+        try:
+            search_url = unipile.linkedin_people_search_url(search_url)
+        except ValueError:
+            return notice('search_url_invalid', campaign_id)
     async with get_pool().acquire() as conn:
         campaign = await owned_campaign(conn, user, campaign_id)
-        if not campaign['target'].strip():
+        if not (search_url or (append and campaign.get('search_url')) or campaign['target'].strip()):
             return notice('brief_required', campaign_id)
         if not await connected_account(conn, user):
             return notice('not_connected', campaign_id)
-        await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
+        if campaign['search_status'] in ('queued', 'running'):
+            return notice('search_busy', campaign_id)
+        if append and campaign.get('search_url') and campaign.get('search_next_page') is None:
+            return notice('search_url_complete', campaign_id)
+        updated = await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
             SET search_status='queued', search_progress=0, search_result='', search_stage='',
                 search_keywords=CASE WHEN $4 THEN search_keywords ELSE $2 END,
-                search_locale=$3, search_append=$4
+                search_locale=$3, search_append=$4,
+                search_url=CASE WHEN $4 THEN search_url ELSE $5 END,
+                search_next_page=CASE WHEN $4 THEN search_next_page ELSE NULL END
             WHERE id=$1 AND search_status NOT IN ('queued','running')
-              AND (NOT $4 OR search_run_id IS NOT NULL)''', campaign_id, keywords, resolve_locale(request), append)
-    return notice('search_queued', campaign_id)
+              AND (NOT $4 OR (search_run_id IS NOT NULL AND (search_url IS NULL OR search_next_page IS NOT NULL)))''',
+            campaign_id, keywords, resolve_locale(request), append, search_url)
+    return notice('search_busy' if updated == 'UPDATE 0' else 'search_queued', campaign_id)
 
 
 @router.post('/prospecting/campaigns/{campaign_id}/stop-search')

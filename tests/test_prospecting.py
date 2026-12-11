@@ -568,6 +568,94 @@ def test_stopped_search_does_not_save_or_analyze_an_inflight_response():
     analysis.assert_not_awaited()
 
 
+def test_linkedin_search_url_is_sent_to_the_provider_with_its_filters():
+    url = 'https://www.linkedin.com/search/results/people/?keywords=maire&geoUrn=%5B%22101%22%5D'
+    upstream = AsyncMock(return_value={'data': []})
+    with patch.object(unipile, 'request', upstream):
+        with patch.object(unipile, 'uses_v2', return_value=True):
+            asyncio.run(unipile.search_contacts_from_url('acc_example', url, limit=10, offset=20))
+            upstream.assert_awaited_with('POST', 'acc_example/linkedin/search',
+                                         params={'limit': 10, 'offset': 20}, json={'url': url})
+        with patch.object(unipile, 'uses_v2', return_value=False):
+            asyncio.run(unipile.search_contacts_from_url('account', url, limit=10, cursor='next'))
+            upstream.assert_awaited_with('POST', 'linkedin/search',
+                                         params={'account_id': 'account', 'limit': 10, 'cursor': 'next'},
+                                         json={'url': url})
+
+
+def test_search_url_batches_keep_provider_order_and_resume_without_ai():
+    job = {'id': uuid4(), 'search_run_id': uuid4(), 'unipile_account_id': 'acc_example',
+           'search_url': 'https://www.linkedin.com/search/results/people/?keywords=maire', 'search_max_profiles': 2}
+    conn = AsyncMock()
+    conn.fetch.side_effect = [[], [{'profile_slug': 'zeta', 'search_position': 1},
+                                 {'profile_slug': 'alpha', 'search_position': 2}]]
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    lookup = AsyncMock(side_effect=[
+        {'data': [{'public_identifier': 'zeta'}], 'next_cursor': 'next', 'total_count': 3},
+        {'data': [{'public_identifier': 'alpha'}], 'total_count': 3},
+        {'data': [{'public_identifier': 'middle'}], 'total_count': 3},
+    ])
+    state = AsyncMock(return_value=True)
+    analysis = AsyncMock()
+    with patch.object(prospecting_cron, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(prospecting_cron, 'set_search_state', state), \
+         patch.object(prospecting_cron, 'analyse_contacts', analysis), \
+         patch.object(unipile, 'search_contacts_from_url', lookup), \
+         patch.object(unipile, 'uses_v2', return_value=True):
+        asyncio.run(prospecting_cron.search_campaign(job))
+        bookmark = state.await_args.kwargs['next_page']
+        assert bookmark == {'offset': 2}
+        assert state.await_args.kwargs['positions'] == {'alpha': 2}
+        asyncio.run(prospecting_cron.search_campaign({**job, 'search_append': True, 'search_next_page': json.dumps(bookmark)}))
+
+    assert [call.kwargs['cursor'] for call in lookup.await_args_list] == [None, 'next', None]
+    assert [call.kwargs['offset'] for call in lookup.await_args_list] == [0, 1, 2]
+    assert state.await_args_list[1].kwargs['positions'] == {'zeta': 1}
+    assert state.await_args.kwargs['positions'] == {'middle': 3}
+    assert state.await_args.kwargs['next_page'] is None
+    assert state.await_args.kwargs['result'] == 'search_url_ready'
+    analysis.assert_not_awaited()
+
+
+def test_campaign_rejects_profile_urls_and_queues_a_single_search_link():
+    cid = uuid4()
+    user = AuthUser(id=str(uuid4()), active_workspace_id=str(uuid4()), email='admin@example.com',
+                    session_id='test-session', request_token='test-token', is_super_admin=True)
+    conn = AsyncMock()
+    conn.execute.return_value = 'UPDATE 1'
+    campaign = {'id': cid, 'target': '', 'search_status': 'idle'}
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    app = FastAPI()
+    app.include_router(prospecting.router, prefix='/app')
+    app.dependency_overrides[prospecting.require_admin] = lambda: user
+    path = f'/app/prospecting/campaigns/{cid}/search'
+    url = 'https://www.linkedin.com/search/results/people/?keywords=chef&network=%5B%22S%22%5D'
+    with TestClient(app) as client, patch.object(prospecting, 'form_token', return_value='test-csrf'), \
+         patch.object(prospecting, 'get_pool', return_value=SimpleNamespace(acquire=acquire)), \
+         patch.object(prospecting, 'owned_campaign', AsyncMock(return_value=campaign)), \
+         patch.object(prospecting, 'connected_account', AsyncMock(return_value={'unipile_account_id': 'acc_example'})):
+        invalid = client.post(path, data={'csrf': 'test-csrf', 'search_url': 'https://www.linkedin.com/in/example'},
+                              follow_redirects=False)
+        spoofed = client.post(path, data={'csrf': 'test-csrf', 'search_url': url.replace('linkedin.com', 'linkedin.com.example')},
+                              follow_redirects=False)
+        conn.execute.assert_not_awaited()
+        queued = client.post(path, data={'csrf': 'test-csrf', 'search_url': url},
+                             follow_redirects=False)
+
+    assert 'result=search_url_invalid' in invalid.headers['location']
+    assert 'result=search_url_invalid' in spoofed.headers['location']
+    assert 'result=search_queued' in queued.headers['location']
+    assert conn.execute.await_args.args[-1] == url
+
+
 def test_empty_automatic_search_retries_individual_job_titles():
     job = {'id': uuid4(), 'target': 'Maire et adjoint et agent municipal',
            'unipile_account_id': 'acc_example', 'search_keywords': ''}

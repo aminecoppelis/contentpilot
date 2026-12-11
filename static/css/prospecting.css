@@ -5,7 +5,7 @@
 .prospectingSections a[aria-current="page"] { color: var(--brand); background: var(--brand-tint); border-color: var(--brand); }
 .prospectingSectionCount { margin-inline-start: .25rem; font-variant-numeric: tabular-nums; }
 .prospectingForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
-.prospectingForm input[type=text], .prospectingForm textarea { width: 100%; }
+.prospectingForm input:is([type=text], [type=url]), .prospectingForm textarea { width: 100%; }
 .prospectingForm button { justify-self: start; margin-block-start: .5rem; }
 .prospectingOptions { margin-block: .75rem; }
 .prospectingOptions summary { cursor: pointer; color: var(--brand); }

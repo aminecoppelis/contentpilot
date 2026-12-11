@@ -56,33 +56,35 @@ def real_profiles(data):
 
 
 async def set_search_state(job, progress, *, status='running', result='', profiles=(), qualified=(),
-                           stage=None, reviewed=False):
+                           stage=None, reviewed=False, positions=None, next_page=...):
     async with get_pool().acquire() as conn, conn.transaction():
         updated = await conn.execute('''UPDATE public.linkedin_prospecting_campaigns
             SET search_progress=GREATEST(search_progress, $3), search_status=$4, search_result=$5,
                 search_stage=COALESCE($6,search_stage),
+                search_next_page=CASE WHEN $7 THEN $8::jsonb ELSE search_next_page END,
                 search_started_at=CASE WHEN $4='running' THEN now() ELSE search_started_at END,
                 search_lease=CASE WHEN $4='running' THEN search_lease ELSE NULL END
-            WHERE id=$1 AND search_lease=$2''', job['id'], job['search_lease'], progress, status, result, stage)
+            WHERE id=$1 AND search_lease=$2''', job['id'], job['search_lease'], progress, status, result, stage,
+            next_page is not ..., json.dumps(next_page) if isinstance(next_page, dict) else None)
         if updated == 'UPDATE 0':
             return False
         if profiles:
             await conn.executemany('''INSERT INTO public.linkedin_prospecting_contacts AS contact
                 (campaign_id, profile_slug, display_name, headline, location, reason, relevance, company, industry,
-                 criterion_scores, photo_url, qualification_run_id, is_qualified, review_completed, discovered_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,now())
+                 criterion_scores, photo_url, qualification_run_id, is_qualified, review_completed, search_position, discovered_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15,now())
                 ON CONFLICT (campaign_id,profile_slug) DO UPDATE SET
                 display_name=EXCLUDED.display_name, headline=EXCLUDED.headline, location=EXCLUDED.location,
                 company=COALESCE(NULLIF(EXCLUDED.company,''),contact.company),
                 industry=COALESCE(NULLIF(EXCLUDED.industry,''),contact.industry),
                 discovered_at=COALESCE(contact.discovered_at,EXCLUDED.discovered_at),
                 qualification_run_id=EXCLUDED.qualification_run_id, is_qualified=EXCLUDED.is_qualified,
-                review_completed=EXCLUDED.review_completed,
+                review_completed=EXCLUDED.review_completed, search_position=EXCLUDED.search_position,
                 photo_url=COALESCE(NULLIF(EXCLUDED.photo_url, ''), contact.photo_url),
                 reason=CASE WHEN EXCLUDED.reason='' THEN contact.reason ELSE EXCLUDED.reason END,
                 relevance=CASE WHEN EXCLUDED.reason='' THEN contact.relevance ELSE EXCLUDED.relevance END,
                 criterion_scores=CASE WHEN EXCLUDED.reason='' THEN contact.criterion_scores ELSE EXCLUDED.criterion_scores END''',
-                [(*row, job['search_run_id'], row[1] in qualified, reviewed) for row in profiles])
+                [(*row, job['search_run_id'], row[1] in qualified, reviewed, (positions or {}).get(row[1])) for row in profiles])
         return True
 
 
@@ -126,9 +128,89 @@ async def analyse_contacts(job, profiles):
     return ranks
 
 
+def search_error_result(exc):
+    status = getattr(exc, 'status', None)
+    return {401: 'search_account_error', 403: 'search_account_error', 404: 'search_account_error',
+            429: 'search_rate_limited', None: 'search_timeout'}.get(status, 'search_failed')
+
+
+def next_url_page(data, page, count, limit, supports_offset):
+    if not count:
+        return None
+    offset = page.get('offset', 0) + count
+    cursor = data.get('next_cursor') or data.get('cursor')
+    if isinstance(cursor, str) and cursor and cursor != page.get('cursor'):
+        return {'offset': offset, 'cursor': cursor}
+    total = data.get('total_count')
+    if supports_offset and (offset < total if isinstance(total, int) else count >= limit):
+        return {'offset': offset}
+    return None
+
+
+async def search_campaign_from_url(job):
+    if not await set_search_state(job, 15, stage='discovery'):
+        return
+    bookmark = job.get('search_next_page') or {}
+    if isinstance(bookmark, str):
+        bookmark = json.loads(bookmark)
+    async with get_pool().acquire() as conn:
+        existing = await conn.fetch('''SELECT profile_slug, search_position FROM public.linkedin_prospecting_contacts
+            WHERE campaign_id=$1 AND qualification_run_id=$2 AND search_position IS NOT NULL''',
+            job['id'], job['search_run_id'])
+    seen = {row['profile_slug'] for row in existing}
+    position = max((row['search_position'] for row in existing), default=0)
+    max_profiles = job['search_max_profiles']
+    imported = 0
+    unusable = False
+    supports_offset = unipile.uses_v2()
+    for page in range(MAX_APPEND_PAGES):
+        limit = min(10, max_profiles - imported)
+        try:
+            data = await asyncio.wait_for(unipile.search_contacts_from_url(
+                job['unipile_account_id'], job['search_url'], limit=limit,
+                offset=bookmark.get('offset', 0), cursor=bookmark.get('cursor'),
+            ), timeout=22)
+        except (unipile.UnipileError, asyncio.TimeoutError) as exc:
+            result = 'search_url_rejected' if getattr(exc, 'status', None) in (400, 422) else search_error_result(exc)
+            await set_search_state(job, 100 if seen else 0, status='done' if seen else 'failed', result=result)
+            return
+        items = data.get('items')
+        if not isinstance(items, list):
+            items = data.get('data')
+        if not isinstance(items, list):
+            await set_search_state(job, 100 if seen else 0, status='done' if seen else 'failed', result='search_unusable')
+            return
+        matches = real_profiles(data)
+        unusable |= bool(items) and not matches
+        profiles = [(slug, fields) for slug, fields in matches if slug not in seen][:max_profiles - imported]
+        positions = {slug: position + index for index, (slug, _) in enumerate(profiles, start=1)}
+        seen.update(positions)
+        imported += len(profiles)
+        position += len(profiles)
+        following_page = next_url_page(data, bookmark, len(items), limit, supports_offset)
+        finished = not following_page or imported == max_profiles or page == MAX_APPEND_PAGES - 1
+        result = ''
+        if finished:
+            result = 'search_url_ready' if imported else ('no_new_matches' if seen else 'no_matches')
+            if not seen and unusable:
+                await set_search_state(job, 0, status='failed', result='search_unusable', next_page=following_page)
+                return
+        if not await set_search_state(
+            job, 100 if finished else 15 + 80 * imported // max_profiles,
+            status='done' if finished else 'running', result=result, stage='discovery',
+            profiles=contact_rows(job, profiles), qualified=positions, reviewed=True,
+            positions=positions, next_page=following_page,
+        ) or finished:
+            return
+        bookmark = following_page
+
+
 async def search_campaign(job):
     if not job['unipile_account_id']:
         await set_search_state(job, 0, status='failed', result='not_connected')
+        return
+    if job.get('search_url'):
+        await search_campaign_from_url(job)
         return
     keywords = job['search_keywords']
     alternatives = []
@@ -172,10 +254,7 @@ async def search_campaign(job):
         try:
             data = await asyncio.wait_for(unipile.search_contacts(job['unipile_account_id'], keywords, cursor=cursor), timeout=22)
         except (unipile.UnipileError, asyncio.TimeoutError) as exc:
-            status = getattr(exc, 'status', None)
-            result = {401: 'search_account_error', 403: 'search_account_error', 404: 'search_account_error',
-                      429: 'search_rate_limited', None: 'search_timeout'}.get(status, 'search_failed')
-            await set_search_state(job, 100 if seen else 0, status='done' if seen else 'failed', result=result)
+            await set_search_state(job, 100 if seen else 0, status='done' if seen else 'failed', result=search_error_result(exc))
             return
         if not isinstance(data.get('items'), list) and not isinstance(data.get('data'), list):
             await set_search_state(job, 100 if seen else 0, status='done' if seen else 'failed', result='search_unusable')
@@ -246,7 +325,9 @@ async def run_prospecting_cycle():
             ORDER BY c.created_at LIMIT 1 FOR UPDATE SKIP LOCKED
         ), claimed AS (
             UPDATE public.linkedin_prospecting_campaigns c SET search_status='running', search_progress=5,
-                search_lease=$1, search_run_id=CASE WHEN c.search_append THEN COALESCE(c.search_run_id, $1) ELSE $1 END,
+                search_lease=$1, search_run_id=CASE
+                    WHEN c.search_append OR (c.search_url IS NOT NULL AND c.search_status='running')
+                    THEN COALESCE(c.search_run_id, $1) ELSE $1 END,
                 search_stage='discovery', search_started_at=now()
                 FROM next_campaign n WHERE c.id=n.id RETURNING c.*
         ) SELECT c.*, a.unipile_account_id FROM claimed c
