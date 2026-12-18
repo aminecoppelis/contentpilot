@@ -227,12 +227,17 @@ async def get_strategies(request: Request, strategy_id: str | None = None, page:
             if selected_row is None:
                 raise HTTPException(status_code=404, detail="Stratégie introuvable dans ce workspace.")
 
-            action_page = max(1, int(action_page or 1))
             post_page = max(1, int(post_page or 1))
             selected_actions_total = await conn.fetchval(
                 "SELECT count(*)::int FROM public.app_growth_strategy_actions WHERE strategy_id=$1::uuid AND workspace_id=$2::uuid",
                 strategy_id, user.active_workspace_id,
             )
+            actions_pagination = page_meta(
+                page=action_page, page_size=20, total=selected_actions_total, path="/app/strategies",
+                query={"strategy_id": strategy_id, "post_page": post_page}, fragment="actions",
+                page_param="action_page",
+            )
+            action_page = actions_pagination["page"]
             selected_actions_rows = await conn.fetch(
                 """
                 SELECT id::text, title, description, category, priority, status, due_day,
@@ -240,11 +245,12 @@ async def get_strategies(request: Request, strategy_id: str | None = None, page:
                 FROM public.app_growth_strategy_actions
                 WHERE strategy_id = $1::uuid AND workspace_id = $2::uuid
                 ORDER BY COALESCE(due_day, 1), created_at, id
-                LIMIT 6 OFFSET $3
+                LIMIT $3 OFFSET $4
                 """,
                 strategy_id,
                 user.active_workspace_id,
-                (action_page - 1) * 6,
+                actions_pagination["page_size"],
+                (action_page - 1) * actions_pagination["page_size"],
             )
             selected_calendar_rows = await conn.fetch(
                 """
@@ -641,10 +647,7 @@ async def get_strategies(request: Request, strategy_id: str | None = None, page:
             "actions_total": int(selected_actions_total or 0),
             "posts_total": int(selected_posts_total or 0),
             "planned_actions_total": planned_actions_total,
-            "actions_pagination": page_meta(page=action_page, page_size=6,
-                total=selected_actions_total, path="/app/strategies",
-                query={"strategy_id": strategy_id, "post_page": post_page}, fragment="actions",
-                page_param="action_page"),
+            "actions_pagination": actions_pagination,
             "posts_pagination": page_meta(page=post_page, page_size=6,
                 total=selected_posts_total, path="/app/strategies",
                 query={"strategy_id": strategy_id, "action_page": action_page}, fragment="posts",

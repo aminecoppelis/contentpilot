@@ -75,12 +75,8 @@ WITH raw AS (
   JOIN p ON p.strategy_id IS NOT NULL AND s.id = p.strategy_id
   WHERE
     p.valid = true
-    AND (
-      p.workspace_id IS NULL
-      OR s.workspace_id IS NULL
-      OR s.workspace_id = p.workspace_id
-    )
-    AND COALESCE(s.status,'') <> 'archived'
+    AND s.workspace_id = p.workspace_id
+    AND (p.action = 'delete_strategy' OR COALESCE(s.status,'') <> 'archived')
   LIMIT 1
 ), selected_actions AS (
   SELECT
