@@ -1,14 +1,8 @@
 """
-Génération d'images et de vidéos IA — port EXACT des payloads OpenRouter
-découverts dans les nœuds originaux (corrige/complète le squelette
-générique précédent) :
+Génération d'images et de vidéos IA via OpenRouter.
 
-- Image : "OpenRouter - Générer visuel"
-    - Modèle 'x-ai/grok-imagine-image-quality' -> POST /v1/images
-      payload: {model, prompt, n:1, resolution:'1K'|'2K', aspect_ratio, input_references?}
-    - Tout autre modèle (défaut 'openai/gpt-5-image-mini') -> POST /v1/chat/completions
-      payload: {model, messages:[{role:'user', content:[...]}], modalities:['image','text'],
-                image_config:{aspect_ratio, quality}, stream:false}
+- Image : POST /v1/images, avec références facultatives pour les modifications.
+  Les modèles et leurs paramètres sont publiés dans GET /v1/images/models.
 
 - Vidéo : "Préparer payload vidéo robuste" + "OpenRouter - Créer vidéo"
     - Modèle 'x-ai/grok-imagine-video' -> POST /v1/videos
@@ -17,7 +11,7 @@ générique précédent) :
     - Réponse asynchrone : contient `polling_url` (à interroger périodiquement)
       puis `video_content_download_url` une fois prêt (voir §3 pour le polling).
 
-Toutes les limites de prompt (GROK_PROMPT_MAX=6200 pour l'image,
+Toutes les limites de prompt (GROK_IMAGE_PROMPT_MAX=6200 pour l'image,
 GROK_VIDEO_PROMPT_MAX=3600 pour la vidéo) et la température fixe (0.4 pour
 la vidéo) sont reprises telles quelles depuis le code source.
 """
@@ -29,22 +23,15 @@ import re
 import httpx
 
 from app.config import get_settings
+from app.services.image_models import LEGACY_IDS, ImageModel, get_image_models, invalidate_catalog
 
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
-IMAGE_MODEL_DEFAULT = "openai/gpt-5-image-mini"
-IMAGE_MODEL_GROK = "x-ai/grok-imagine-image-quality"
 VIDEO_MODEL_DEFAULT = "x-ai/grok-imagine-video"
 
 GROK_IMAGE_PROMPT_MAX = 6200
 GROK_VIDEO_PROMPT_MAX = 3600
 GROK_VIDEO_TEMPERATURE = 0.4
-
-ALLOWED_ASPECT_RATIOS = {
-    "auto", "1:1", "4:5", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3",
-    "2:1", "1:2", "19.5:9", "9:19.5", "20:9", "9:20",
-}
-ASPECT_ALIASES = {"5:4": "4:3"}
 
 
 def _headers() -> dict:
@@ -57,74 +44,97 @@ def _headers() -> dict:
     }
 
 
-def _normalize_aspect(value: str) -> str:
-    v = ASPECT_ALIASES.get(value, value)
-    return v if v in ALLOWED_ASPECT_RATIOS else "auto"
-
-
 # ---------------------------------------------------------------------------
 # Image
 # ---------------------------------------------------------------------------
 
+class ImageRequestError(ValueError):
+    """Un nouvel essai avec les mêmes paramètres ne résoudra pas cette erreur."""
+
+
+def _image_payload(model: ImageModel, prompt: str, aspect_ratio: str, quality: str, image_refs: list[str]) -> dict:
+    if len(image_refs) > model.max_references:
+        raise ImageRequestError(f"{model.name} ne prend pas en charge ces images de référence. Choisis un autre modèle.")
+    if model.id.startswith("x-ai/"):
+        prompt = prompt[:GROK_IMAGE_PROMPT_MAX]
+    payload = {"model": model.id, "prompt": prompt}
+    if model.supports_count:
+        payload["n"] = 1
+    ratio = model.aspect(aspect_ratio)
+    if ratio:
+        payload["aspect_ratio"] = ratio
+    payload.update(model.high if quality == "haute" else model.standard)
+    if image_refs:
+        payload["input_references"] = [
+            {"type": "image_url", "image_url": {"url": url}} for url in image_refs
+        ]
+    return payload
+
+
+def _image_error(model: ImageModel, status: int) -> ValueError:
+    # Ne pas exposer les données de la requête ou la réponse brute du fournisseur.
+    if status == 404:
+        invalidate_catalog()
+    reason = {
+        400: "Vérifie le format et les éventuelles images de référence.",
+        401: "Vérifie la clé API OpenRouter.",
+        402: "Vérifie les crédits disponibles sur OpenRouter.",
+        403: "Vérifie les autorisations et les limites de la clé OpenRouter.",
+        404: "Ce modèle est indisponible pour cette demande. Choisis un autre modèle.",
+        429: "Trop de demandes. Réessaie dans quelques instants.",
+    }.get(status, "La génération de l’image a échoué.")
+    message = f"OpenRouter · {model.name} (HTTP {status}). {reason}"
+    if 400 <= status < 500 and status not in (408, 429):
+        return ImageRequestError(message)
+    return ValueError(message)
+
+
 async def generate_image(
-    *, prompt: str, model: str = IMAGE_MODEL_DEFAULT, aspect_ratio: str = "4:5",
+    *, prompt: str, model: str = "", aspect_ratio: str = "4:5",
     quality: str = "standard", image_refs: list[str] | None = None,
 ) -> dict:
-    is_grok = model == IMAGE_MODEL_GROK
-    image_refs = image_refs or []
-
-    if is_grok:
-        payload = {
-            "model": model,
-            "prompt": prompt[:GROK_IMAGE_PROMPT_MAX],
-            "n": 1,
-            "resolution": "2K" if quality == "haute" else "1K",
-            "aspect_ratio": _normalize_aspect(aspect_ratio),
-        }
-        if image_refs:
-            payload["input_references"] = [
-                {"type": "image_url", "image_url": {"url": url}} for url in image_refs[:3]
-            ]
-        endpoint = "/images"
+    settings = get_settings()
+    if not settings.openrouter_api_key:
+        raise ImageRequestError("OPENROUTER_API_KEY manquante")
+    models = await get_image_models()
+    requested = str(model or "").strip()
+    if requested:
+        selected = models.get(requested) or models.get(LEGACY_IDS.get(requested, ""))
     else:
-        content = prompt
-        if image_refs:
-            content = [{"type": "text", "text": prompt}] + [
-                {"type": "image_url", "image_url": {"url": url}} for url in image_refs
-            ]
-        payload = {
-            "model": model,
-            "messages": [{"role": "user", "content": content}],
-            "modalities": ["image", "text"],
-            "image_config": {
-                "aspect_ratio": aspect_ratio,
-                "quality": "high" if quality == "haute" else "medium",
-            },
-            "stream": False,
-        }
-        endpoint = "/chat/completions"
+        selected = next((m for m in models.values() if m.max_references >= len(image_refs or [])), None)
+    if selected is None:
+        raise ImageRequestError("Modèle d’image indisponible. Rouvre la liste et choisis un autre modèle.")
+    payload = _image_payload(selected, prompt, aspect_ratio, quality, image_refs or [])
 
-    # Parité n8n : le nœud OpenRouter image avait retryOnFail=true,
-    # maxTries=2 et waitBetweenTries=2500 ms. Ne pas transformer une
-    # erreur transport temporaire en faux média disponible.
-    last_error: Exception | None = None
-    async with httpx.AsyncClient(base_url=OPENROUTER_BASE, timeout=180) as client:
+    async with httpx.AsyncClient(base_url=settings.openrouter_base_url, timeout=180) as client:
         for attempt in range(2):
             try:
-                resp = await client.post(endpoint, headers=_headers(), json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                if not isinstance(data, dict):
-                    raise ValueError("Réponse OpenRouter image invalide.")
-                return data
-            except (httpx.HTTPError, ValueError) as exc:
-                last_error = exc
-                if attempt == 0:
-                    await asyncio.sleep(2.5)
-                    continue
-                raise
-    raise RuntimeError(str(last_error or "Génération image impossible."))
-
+                resp = await client.post("/images", headers=_headers(), json=payload)
+            except httpx.TransportError:
+                if attempt:
+                    raise
+            else:
+                if resp.is_success:
+                    break
+                error = _image_error(selected, resp.status_code)
+                if attempt or isinstance(error, ImageRequestError):
+                    raise error
+            await asyncio.sleep(2.5)
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise ValueError("Réponse OpenRouter image invalide.") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Réponse OpenRouter image invalide.")
+    if data.get("error"):
+        error = data["error"]
+        code = str(error.get("code")) if isinstance(error, dict) else ""
+        if re.fullmatch(r"[45][0-9]{2}", code):
+            raise _image_error(selected, int(code))
+        raise ValueError(f"OpenRouter a refusé la génération avec {selected.name}.")
+    data["image_model"] = selected.id
+    data["aspect_ratio"] = payload.get("aspect_ratio", "auto")
+    return data
 
 
 async def generate_media_instructions(

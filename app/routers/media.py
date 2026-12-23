@@ -1,15 +1,10 @@
 """
 Routes de génération et gestion des médias — Cahier technique §6.3, §7.5.
-Utilise app/services/media_generation.py (port exact des payloads
-OpenRouter réels découverts dans le workflow source : modèles
-x-ai/grok-imagine-image-quality / openai/gpt-5-image-mini pour l'image,
-x-ai/grok-imagine-video pour la vidéo).
+Les modèles et les paramètres OpenRouter sont gérés par media_generation.
 """
 from __future__ import annotations
 
-import base64
 import json
-import re
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
@@ -24,7 +19,10 @@ from fastapi.responses import JSONResponse
 from app.database import get_pool
 from app.dependencies.auth import require_auth
 from app.services import media_generation as media_gen
-from app.services.image_result import apply_brand_badge
+from app.services.image_models import CatalogUnavailable, LEGACY_IDS, get_image_models
+from app.services.image_result import (
+    apply_brand_badge, find_image_source as _find_image_source, image_bytes as _image_bytes,
+)
 from app.services.media_storage import public_url as _public_url, write_media as _write_media, persist_video_download
 
 router = APIRouter(tags=["Media"])
@@ -177,94 +175,6 @@ async def _idea_exists(idea_id: str, workspace_id: str) -> bool:
         ))
 
 
-def _normalize_image_source(value) -> str:
-    """Normalise les formes image retournées par OpenRouter comme le parser V90."""
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        try:
-            value = value.decode("utf-8")
-        except UnicodeDecodeError:
-            return ""
-    if not isinstance(value, str):
-        return ""
-    text = value.strip()
-    if not text:
-        return ""
-    if text.lower().startswith("data:image/") or text.startswith(("https://", "http://")):
-        return text
-    compact = re.sub(r"\s+", "", text)
-    if len(compact) > 500 and re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", compact):
-        return "data:image/png;base64," + compact
-    return ""
-
-
-def _find_image_source(value, seen: set[int] | None = None) -> str:
-    """Recherche récursivement URL/data/base64 dans les réponses /images et /chat/completions."""
-    direct = _normalize_image_source(value)
-    if direct:
-        return direct
-    if not isinstance(value, (dict, list, tuple)):
-        return ""
-    if seen is None:
-        seen = set()
-    marker = id(value)
-    if marker in seen:
-        return ""
-    seen.add(marker)
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            found = _find_image_source(item, seen)
-            if found:
-                return found
-        return ""
-    for key in ("url", "image_url", "imageUrl", "image", "b64_json", "base64", "data_url"):
-        candidate = value.get(key)
-        if isinstance(candidate, dict) and key in {"image_url", "imageUrl", "image"}:
-            candidate = candidate.get("url") or candidate.get("data") or candidate
-        found = _normalize_image_source(candidate)
-        if found:
-            return found
-    if isinstance(value.get("data"), str):
-        found = _normalize_image_source(value.get("data"))
-        if found:
-            return found
-    for key in ("images", "image", "output", "content", "message", "result", "data",
-                "artifacts", "choices", "generations"):
-        if key in value:
-            found = _find_image_source(value.get(key), seen)
-            if found:
-                return found
-    # Dernier recours : certains fournisseurs changent le nom du conteneur.
-    for candidate in value.values():
-        found = _find_image_source(candidate, seen)
-        if found:
-            return found
-    return ""
-
-
-async def _image_bytes(source: str) -> tuple[bytes, str, str]:
-    source = str(source or "").strip()
-    if source.startswith("data:image/"):
-        header, encoded = source.split(",", 1)
-        mime = header.split(";", 1)[0].split(":", 1)[1]
-        data = base64.b64decode(encoded)
-    elif source.startswith(("https://", "http://")):
-        async with httpx.AsyncClient(timeout=180, follow_redirects=True) as client:
-            response = await client.get(source)
-            response.raise_for_status()
-            data = response.content
-            mime = (response.headers.get("content-type") or "image/jpeg").split(";", 1)[0].strip().lower()
-    else:
-        raise ValueError("L'IA n'a retourné aucune image exploitable.")
-    if mime == "image/png" or data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return data, ".png", "image/png"
-    if mime in ("image/webp",) or data.startswith(b"RIFF") and b"WEBP" in data[:16]:
-        return data, ".webp", "image/webp"
-    return data, ".jpg", "image/jpeg"
-
-
-
 @router.post("/post-ideas-media-assist")
 async def post_ideas_media_assist(payload: dict = Body(...), user=Depends(require_auth)):
     """Bouton « Générer avec l'IA » du modal média, contextualisé avec l'idée courante."""
@@ -307,15 +217,23 @@ async def post_ideas_media_assist(payload: dict = Body(...), user=Depends(requir
     return JSONResponse({"success": True, "data": {"instructions": instructions, "media_type": media_type}})
 
 
+@router.get("/media/image-models")
+async def list_image_models(user=Depends(require_auth)):
+    try:
+        models = await get_image_models()
+    except CatalogUnavailable as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, status_code=503)
+    return {"success": True, "data": [model.public_info() for model in models.values()],
+            "aliases": {legacy: key for legacy, key in LEGACY_IDS.items() if key in models and legacy not in models}}
+
+
 @router.post("/post-ideas-image")
 async def post_ideas_image(payload: dict = Body(...), user=Depends(require_auth)):
     idea_id = str(payload.get("idea_id") or "").strip()
     if not await _idea_exists(idea_id, user.active_workspace_id):
         return JSONResponse({"success": False, "error": "NOT_FOUND", "message": "Idée introuvable."}, status_code=404)
     prompt = payload.get("prompt") or "Visuel professionnel B2B, style illustration_b2b, cohérent avec le post."
-    model = str(payload.get("image_model") or media_gen.IMAGE_MODEL_DEFAULT).strip()
-    if model not in {media_gen.IMAGE_MODEL_DEFAULT, media_gen.IMAGE_MODEL_GROK}:
-        model = media_gen.IMAGE_MODEL_DEFAULT
+    model = str(payload.get("image_model") or "").strip()
     aspect_ratio = str(payload.get("aspect_ratio") or "4:5").strip()
     quality = "haute" if str(payload.get("quality") or "standard").lower() == "haute" else "standard"
     image_refs = [str(v).strip() for v in (payload.get("image_refs") or []) if str(v).strip()]
@@ -385,7 +303,8 @@ async def post_ideas_image(payload: dict = Body(...), user=Depends(require_auth)
                 """,
                 media_row["media_id"], image_url if image_url.startswith(("http://", "https://")) else None,
                 public_url, file_path, file_name, mime_type, size_bytes,
-                json.dumps({"image_model": model, "quality": quality, "aspect_ratio": aspect_ratio,
+                json.dumps({"image_model": result.get("image_model", model), "quality": quality,
+                            "aspect_ratio": result.get("aspect_ratio", aspect_ratio),
                             "visual_style": payload.get("visual_style") or payload.get("image_style") or "",
                             "user_instructions": str(payload.get("user_instructions") or "").strip(),
                             "edit_source_media_id": str(payload.get("edit_source_media_id") or "").strip() or None,

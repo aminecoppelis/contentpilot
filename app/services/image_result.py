@@ -258,6 +258,12 @@ def find_image_source(value, seen: set[int] | None = None) -> str:
             if found:
                 return found
         return ""
+    # L'API Images renvoie les octets et le type MIME dans data[].
+    encoded = value.get("b64_json")
+    if isinstance(encoded, str) and encoded.strip():
+        mime = value.get("media_type") or "image/png"
+        if mime in ("image/png", "image/jpeg", "image/webp") and re.fullmatch(r"[A-Za-z0-9+/\s]+={0,2}", encoded.strip()):
+            return f"data:{mime};base64,{encoded.strip()}"
     for key in ("url", "image_url", "imageUrl", "image", "b64_json", "base64", "data_url"):
         candidate = value.get(key)
         if isinstance(candidate, dict) and key in {"image_url", "imageUrl", "image"}:

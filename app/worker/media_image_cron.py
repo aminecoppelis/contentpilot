@@ -60,7 +60,7 @@ async def run_image_generation_cycle(media_id: str | None = None) -> dict:
     try:
         result = await media_gen.generate_image(
             prompt=str(row["prompt"] or job.get("prompt") or "Visuel professionnel B2B"),
-            model=str(job.get("image_model") or media_gen.IMAGE_MODEL_DEFAULT),
+            model=str(job.get("image_model") or ""),
             aspect_ratio=str(job.get("aspect_ratio") or "4:5"),
             quality=str(job.get("quality") or "standard"),
             image_refs=[str(v) for v in (job.get("image_refs") or []) if str(v).strip()],
@@ -120,11 +120,13 @@ async def run_image_generation_cycle(media_id: str | None = None) -> dict:
                   metadata=(COALESCE(metadata,'{}'::jsonb)-'image_lock_until') || $8::jsonb,updated_at=now()
                 WHERE id=$1::uuid
                 """, mid, source if source.startswith(("http://","https://")) else None, url, file_path, file_name,
-                mime, size_bytes, json.dumps({"image_provider_response_saved": True}))
+                mime, size_bytes, json.dumps({"image_provider_response_saved": True,
+                                            "image_model": result.get("image_model"),
+                                            "aspect_ratio": result.get("aspect_ratio")}))
         return {"stage":"done","media_id":mid,"url":url}
     except Exception as exc:  # noqa: BLE001
         logger.exception("Image generation failed media_id=%s", mid)
-        final = attempt >= MAX_ATTEMPTS
+        final = isinstance(exc, media_gen.ImageRequestError) or attempt >= MAX_ATTEMPTS
         pool = get_pool()
         async with pool.acquire() as conn:
             await conn.execute(

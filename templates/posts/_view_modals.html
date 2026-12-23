@@ -1,4 +1,13 @@
 {# Modales de la page de consultation — port du markup du workflow original. #}
+{% macro image_model_picker(id) %}
+  <div class="imageModelPicker">
+    <select id="{{ id }}" class="mediaSelect" disabled>
+      <option value="">{{ t('js.loading') }}</option>
+    </select>
+    <button type="button" class="imageModelsMore" id="{{ id }}More" aria-controls="{{ id }}"
+            aria-expanded="false" hidden>{{ t('js.image_models.more') }}</button>
+  </div>
+{% endmacro %}
 
 <div id="actionModal" class="modalOverlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div class="modal">
@@ -73,20 +82,17 @@
 
       <div class="field" id="imageModelField">
         <label for="imageModel"><b>{{ t('pm.media.model') }}</b></label>
-        <select id="imageModel" class="mediaSelect">
-          <option value="openai/gpt-5-image-mini" selected>GPT-5 Image Mini</option>
-          <option value="x-ai/grok-imagine-image-quality">Grok Imagine Image Quality</option>
-        </select>
+        {{ image_model_picker('imageModel') }}
         <div class="mediaFieldHelp">{{ t('pm.media.model.help') }}</div>
       </div>
 
       <div class="field" id="mediaQualityField">
         <label for="mediaQuality"><b>{{ t('pm.media.quality') }}</b></label>
         <select id="mediaQuality" class="mediaSelect">
-          <option value="standard" selected>{{ t('pm.media.quality.std') }}</option>
-          <option value="haute">{{ t('pm.media.quality.high') }}</option>
+          <option value="standard" selected>{{ t('js.q.std') }}</option>
+          <option value="haute">{{ t('js.q.high') }}</option>
         </select>
-        <div id="mediaQualityHelp" class="mediaFieldHelp">GPT-5 Image Mini : Standard = 1K ; Haute = 1K HQ.</div>
+        <div id="mediaQualityHelp" class="mediaFieldHelp">{{ t('js.q.help_image') }}</div>
       </div>
 
       <div class="field" id="imageStyleField">
@@ -98,12 +104,12 @@
       <div class="field" id="imageAspectField">
         <label><b>{{ t('pm.media.format') }}</b></label>
         <select id="imageAspect" hidden>
-          <option value="1:1">1:1</option><option value="4:5" selected>4:5</option><option value="16:9">16:9</option>
+          <option value="1:1">1:1</option><option value="4:5" selected>4:5</option><option value="3:4">3:4</option><option value="16:9">16:9</option>
         </select>
         <details class="aspectPicker" data-aspect-select="imageAspect">
           <summary><span class="aspectShape" data-aspect-current-shape></span><span class="aspectSummaryText"><b data-aspect-current-label>4:5</b><small data-aspect-current-description>{{ t('pm.aspect.4_5') }}</small></span><span class="aspectChevron">⌃</span></summary>
           <div class="aspectOptions">
-            <button type="button" data-aspect-value="4:5"><b>4:5</b><small>{{ t('pm.aspect.4_5.s') }}</small></button>
+            <button type="button" data-image-portrait data-aspect-value="4:5"><b>4:5</b><small>{{ t('pm.aspect.4_5.s') }}</small></button>
             <button type="button" data-aspect-value="1:1"><b>1:1</b><small>{{ t('pm.aspect.1_1.s') }}</small></button>
             <button type="button" data-aspect-value="16:9"><b>16:9</b><small>{{ t('pm.aspect.16_9.s') }}</small></button>
           </div>
@@ -190,16 +196,13 @@
             <div class="mediaTwoCols">
               <div class="field" id="videoFirstFrameModelField">
                 <label for="videoFirstFrameModel"><b>{{ t('pm.media.model') }}</b></label>
-                <select id="videoFirstFrameModel" class="mediaSelect">
-                  <option value="openai/gpt-5-image-mini" selected>GPT-5 Image Mini</option>
-                  <option value="x-ai/grok-imagine-image-quality">Grok Imagine Image Quality</option>
-                </select>
+                {{ image_model_picker('videoFirstFrameModel') }}
                 <div class="mediaFieldHelp">{{ t('pm.media.ff.model.help') }}</div>
               </div>
               <div class="field" id="videoFirstFrameQualityField">
                 <label for="videoFirstFrameQuality"><b>{{ t('pm.media.quality') }}</b></label>
-                <select id="videoFirstFrameQuality" class="mediaSelect"><option value="standard" selected>{{ t('pm.media.quality.std') }}</option><option value="haute">{{ t('pm.media.quality.high') }}</option></select>
-                <div id="videoFirstFrameQualityHelp" class="mediaFieldHelp">GPT-5 Image Mini : Standard = 1K ; Haute = 1K HQ.</div>
+                <select id="videoFirstFrameQuality" class="mediaSelect"><option value="standard" selected>{{ t('js.q.std') }}</option><option value="haute">{{ t('js.q.high') }}</option></select>
+                <div id="videoFirstFrameQualityHelp" class="mediaFieldHelp">{{ t('js.q.help_image') }}</div>
               </div>
             </div>
             <div class="field" id="videoFirstFrameStyleField">

@@ -17,7 +17,7 @@ Ce portage vise une fidélité maximale sur les parties les plus critiques :
 | Endpoints Meta/Buffer/Serper | **Fidèle** | Mêmes endpoints, mêmes formats de payload |
 | Pages HTML | **Reconstruites** | Le HTML original était généré par du JS inline dans n8n ; templates Jinja2 propres reconstruits (même structure fonctionnelle, design neuf) |
 | Validation cron (seuil de rappel) | **Approximatif** | Seuil non documenté dans l'original, valeur par défaut assumée (`REMINDER_THRESHOLD_HOURS`) |
-| Génération média (image/vidéo) | **Squelette** | Pipeline structuré, contrat exact du fournisseur IA à confirmer/brancher |
+| Génération de médias | **Adaptée** | L’éditeur utilise l’[API Images d’OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) pour les images et les premières images de vidéos. |
 
 Voir la documentation complète (Cahier technique + Addendum) fournie séparément
 pour la traçabilité détaillée de chaque choix.
@@ -151,10 +151,12 @@ migrations/001_init.sql         # DDL complet
 
 ## Ce qui reste à finaliser avant mise en production
 
-1. **Génération de médias (image/vidéo)** : le contrat exact de l'API du
-   fournisseur IA (probablement Grok Imagine via OpenRouter) doit être
-   confirmé et branché dans `app/routers/media.py` — actuellement un
-   squelette fonctionnel avec endpoints génériques.
+1. Pour vérifier la **génération d’images**, ouvrir le formulaire de création
+   d’un visuel. Le serveur lit le [catalogue OpenRouter](https://openrouter.ai/api/v1/images/models)
+   et conserve la liste en mémoire pendant 15 minutes. Si OpenRouter est
+   temporairement indisponible, la dernière liste valide reste utilisable
+   pendant 24 heures au maximum. Le bouton « Plus » affiche les modèles
+   compatibles au-delà des cinq premiers.
 2. **File de jobs asynchrone** pour la vidéo et la publication différée
    (recommandation Addendum §8) — actuellement traité en direct/synchrone
    pour rester simple, à migrer vers Celery/BullMQ-équivalent pour la charge
@@ -183,7 +185,7 @@ avec les valeurs exactes extraites des nœuds originaux** :
 | Facebook — publication vidéo | Confondu avec le flux Reel | Endpoint natif distinct `/videos` avec `{file_url, description}` |
 | Version Graph API par défaut | `v19.0` (supposition) | **`v25.0`**, confirmée par le nœud "Instagram - Lire identité canonique" |
 | Identité canonique Instagram | Non implémentée | `GET https://graph.instagram.com/{version}/me?fields=user_id,username` ajoutée (`meta.get_instagram_canonical_identity`) |
-| Génération d'image IA | Endpoint générique supposé | **Deux endpoints réels selon le modèle** : `x-ai/grok-imagine-image-quality` → `POST /v1/images` (payload `resolution`, `aspect_ratio`, `input_references`) ; sinon `POST /v1/chat/completions` avec `modalities:['image','text']` |
+| Génération d'image IA | Le modèle déterminait le choix entre chat et images | Le serveur vérifie le modèle sélectionné dans le catalogue et adapte les paramètres de `POST /api/v1/images` aux capacités annoncées. |
 | Génération vidéo IA | Squelette non implémenté | **Payload exact** : `POST /v1/videos`, modèle `x-ai/grok-imagine-video`, `temperature:0.4` fixe, `resolution:'480p'/'720p'`, `frame_images`, `generate_audio` — cycle create → poll (`polling_url`) → download (`video_content_download_url`) |
 | Cron de rappel (validation) | Seuil de 24h inventé | **Algorithme réel complet** : table dédiée `app_post_validation_email_reminders`, pattern de bail (`lease_until`/`lease_token`, 20 min), **intervalle exact de 2 heures** entre rappels réussis, auto-résolution dès que l'idée n'est plus à valider |
 | Email de rappel de validation | Template générique | **HTML verbatim** reproduit caractère pour caractère (badge de rappel, bloc sujet/idée, mention "toutes les 2 heures") |

@@ -206,6 +206,12 @@ header.topbar,
 .mediaModalBody .field label{display:block;margin-bottom:7px;font-size:13px;font-weight:900;color:#0f172a}
 .mediaSelect{width:100%;min-width:0;border:1px solid #cbd5e1;border-radius:16px;padding:12px 13px;font:inherit;background:#fff;color:#0f172a;outline:none}
 .mediaSelect:focus{border-color:#818cf8;box-shadow:0 0 0 4px rgba(99,91,255,.1)}
+.imageModelPicker{display:flex;align-items:stretch;gap:8px;min-width:0}
+.imageModelPicker .mediaSelect{flex:1 1 0;text-overflow:ellipsis}
+.imageModelsMore{flex:none;padding:0 14px;border:1px solid #c7d2fe;border-radius:14px;background:#eef2ff;color:#3730a3;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.imageModelsMore:hover{background:#e0e7ff}
+.imageModelsMore:focus-visible{outline:2px solid #4f46e5;outline-offset:2px}
+.imageModelsMore[hidden]{display:none}
 .mediaFieldHelp{margin-top:7px;color:#64748b;font-size:12px;line-height:1.45}
 .requiredStar{color:#ef4444}
 .mediaInspirationField{margin-top:0!important}
