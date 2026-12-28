@@ -172,7 +172,7 @@
       if(status)status.textContent=window.t('js.saved');
       setTimeout(function(){ if(status&&status.textContent===window.t('js.saved'))status.textContent=''; },2200);
       return true;
-    }catch(e){ if(status)status.textContent=window.t('js.cons.save_failed'); return false; }
+    }catch(e){ if(status)status.textContent=e.message||window.t('js.cons.save_failed'); return false; }
   };
   window.handlePostPaste=function(event,i){ setTimeout(function(){ window.markPostEdited(i); },0); };
 

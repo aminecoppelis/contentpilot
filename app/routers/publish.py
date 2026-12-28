@@ -147,7 +147,7 @@ async def post_ideas_publish(payload: dict = Body(...), user=Depends(require_aut
         )
         version = await conn.fetchrow(
             """
-            SELECT id::text, post_text, hashtags, cta
+            SELECT id::text, post_text, hashtags, cta, raw_version->>'editor_full_text' AS editor_full_text
             FROM public.post_versions
             WHERE id=$1::uuid AND idea_id=$2::uuid AND workspace_id=$3::uuid
             """,
@@ -172,7 +172,7 @@ async def post_ideas_publish(payload: dict = Body(...), user=Depends(require_aut
                              "message": "Le média sélectionné n'est pas prêt ou n'appartient pas à cette idée."}, status_code=422)
 
     raw_idea = _json_object(idea["raw_idea"])
-    final_text = final_post_text(
+    final_text = version["post_text"] if version.get("editor_full_text") == "true" else final_post_text(
         raw_idea,
         version_text=str(version["post_text"] or ""),
         cta=str(version["cta"] or ""),
@@ -253,7 +253,7 @@ async def post_ideas_publish(payload: dict = Body(...), user=Depends(require_aut
             try:
                 base_response['youtube'] = video_options(target.get('youtube'))
             except YouTubeError as exc:
-                results.append({'account_id': account_id, 'platform': platform, 'status': 'failed', 'error': exception_message(exc, 'Publication sur le reseau social')})
+                results.append({'account_id': account_id, 'platform': platform, 'status': 'failed', 'error': exception_message(exc, 'Publication sur le réseau social')})
                 continue
         initial_status = "scheduled" if publish_mode == "scheduled" else "processing"
         if transport_provider == 'youtube':
@@ -313,7 +313,7 @@ async def post_ideas_publish(payload: dict = Body(...), user=Depends(require_aut
                 text=final_text, publish_content_type=content_type,
             )
         except Exception as exc:  # noqa: BLE001
-            outcome = {"error": exception_message(exc, 'Publication sur le reseau social')}
+            outcome = {"error": exception_message(exc, 'Publication sur le réseau social')}
         error_message = outcome_error(outcome)
         status = "failed" if error_message else "published"
         response_payload = {**base_response, "provider_response": outcome}
@@ -351,7 +351,10 @@ async def post_ideas_publish(payload: dict = Body(...), user=Depends(require_aut
     failures = [r for r in results if r.get("status") == "failed"]
     message = "Publication traitée."
     if has_success and failures:
-        message = f"Publication partielle : {len(failures)} cible(s) en erreur."
+        message = "Publication partielle. " + " ".join(
+            f"{item.get('platform') or 'Compte'} — {item.get('error') or 'Envoi non confirmé.'}"
+            for item in failures
+        )
     elif failures and not has_success:
         message = failures[0].get("error") or "Publication impossible."
     elif all(r.get("status") == "scheduled" for r in results if r):

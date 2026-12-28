@@ -192,6 +192,26 @@ def _strip_trailing_hashtags(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def _short_paragraphs(text: str) -> str:
+    """Split dense generated prose at sentence boundaries, preserving lists and links."""
+    blocks = []
+    for block in re.split(r"\n\s*\n", text.strip()):
+        lines = []
+        for line in block.splitlines():
+            if len(line) <= 220 or re.match(r"^\s*(?:[-*•]|\d+[.)])\s", line):
+                lines.append(line)
+                continue
+            current = ""
+            for sentence in re.split(r"(?<=[.!?…。！？])\s+", line):
+                if current and len(current) + len(sentence) >= 220:
+                    lines.append(current + "\n")
+                    current = ""
+                current = (current + " " + sentence).strip()
+            lines.append(current)
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def _finalize_ready_post_text(text: str, action: str, tags: list[str], website: str) -> str:
     body = _strip_trailing_hashtags(text)
     if website:
@@ -204,7 +224,7 @@ def _finalize_ready_post_text(text: str, action: str, tags: list[str], website: 
             body = body.replace(variant, "")
         body = re.sub(r"\n{3,}", "\n\n", body).strip()
     body = _ensure_final_cta(body, action)
-    parts = [body]
+    parts = [_short_paragraphs(body)]
     if website:
         parts.append(website)
     if tags:
@@ -694,7 +714,7 @@ def normalize_worker_post(parsed: Any, context: dict | None = None) -> dict:
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n", post_text) if part.strip()]
     while paragraphs and re.sub(r"[.!?]+$", "", paragraphs[-1].lower()).strip() == action_key:
         paragraphs.pop()
-    post_text = "\n\n".join([*paragraphs, action]).strip()
+    post_text = _short_paragraphs("\n\n".join([*paragraphs, action]).strip())
 
     tag_seed = _worker_list(ready.get("tags"))
     if not tag_seed:

@@ -598,7 +598,7 @@ async def post_networks_action(payload: dict = Body(...), user=Depends(require_a
                 try:
                     await disconnect(conn, account_id, user.active_workspace_id)
                 except YouTubeError as exc:
-                    return JSONResponse({'success': False, 'message': exception_message(exc, 'Connexion au reseau social')}, status_code=502)
+                    return JSONResponse({'success': False, 'message': exception_message(exc, 'Connexion au réseau social')}, status_code=502)
                 return JSONResponse({"success": True, "message": "Connexion supprimée."})
             await conn.execute(
                 "UPDATE public.app_social_accounts SET deleted_at=now(), is_active=false, updated_at=now() "
@@ -1272,7 +1272,7 @@ async def post_meta_config_test(payload: dict = Body(...), user=Depends(require_
             })
             data = resp.json()
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"success": False, "error": "NETWORK_ERROR", "message": exception_message(exc, 'Connexion au reseau social')}, status_code=502)
+        return JSONResponse({"success": False, "error": "NETWORK_ERROR", "message": exception_message(exc, 'Connexion au réseau social')}, status_code=502)
 
     ok = bool(data.get("access_token"))
     message = ("Identifiants valides." if ok

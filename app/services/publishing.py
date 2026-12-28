@@ -9,6 +9,7 @@ import unicodedata
 from app.services import buffer as buffer_client
 from app.services import meta as meta_client
 from app.services.crypto import decrypt_token
+from app.errors import provider_message, safe_message
 
 
 CTA_VERB_RE = re.compile(
@@ -18,7 +19,7 @@ CTA_VERB_RE = re.compile(
 
 
 def _normalize_cta_text(value: str) -> str:
-    value = unicodedata.normalize("NFD", (value or "").lower())
+    value = unicodedata.normalize("NFKD", value or "").lower()
     value = "".join(c for c in value if unicodedata.category(c) != "Mn")
     value = re.sub(r'''[«»"'`]''', "", value)
     value = re.sub(r"\s+", " ", value).strip()
@@ -231,7 +232,7 @@ async def publish_buffer(account, platform: str, media_type: str, media_url: str
     )
     body = resp.json()
     if resp.status_code >= 400:
-        return {"error": f"Buffer HTTP {resp.status_code}", "status_code": resp.status_code, "body": body}
+        return {"error": provider_message("Buffer", resp.status_code, body), "status_code": resp.status_code}
     if isinstance(body, dict) and body.get("errors"):
         first = body["errors"][0] if body["errors"] else {}
         return {"error": first.get("message") or "Buffer a refusé la publication.", "body": body}
@@ -265,11 +266,16 @@ async def publish_to_account(account, *, platform: str, media_type: str, media_u
 
 
 def outcome_error(outcome: dict) -> str | None:
+    if not isinstance(outcome, dict):
+        return "Le réseau n’a pas confirmé la publication. Vérifiez le compte avant de relancer."
+    status = outcome.get("status_code") or 0
+    if isinstance(status, int) and status >= 400 and outcome.get("body") is not None:
+        return provider_message("Meta", status, outcome["body"])
     error = outcome.get("error") if isinstance(outcome, dict) else None
     if error:
-        return str(error)
+        return safe_message(error)
     body = outcome.get("body") if isinstance(outcome, dict) else None
     if isinstance(body, dict) and body.get("error"):
         value = body["error"]
-        return str(value.get("message") if isinstance(value, dict) else value)
+        return safe_message(value.get("message") if isinstance(value, dict) else value) or "Le réseau a refusé la publication sans préciser la cause."
     return None

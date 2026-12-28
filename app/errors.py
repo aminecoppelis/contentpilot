@@ -72,7 +72,7 @@ def provider_message(provider: str, status: int, body: object = None) -> str:
     return f'{provider}{code} : {reason}' + (f' Détail du service : {detail}' if detail else '')
 
 
-def exception_message(exc: Exception, operation: str = 'Cette action', provider: str | None = None) -> str:
+def exception_message(exc: Exception, operation: str = 'Cette action', provider: str | None = None, *, validation: bool = True) -> str:
     """Keep useful application validation messages; never expose arbitrary exceptions."""
     if not provider and isinstance(exc, httpx.RequestError):
         try:
@@ -96,7 +96,7 @@ def exception_message(exc: Exception, operation: str = 'Cette action', provider:
         return f'{operation} : la connexion avec {target} a échoué. Vérifiez la connexion réseau et réessayez.'
     if isinstance(exc, json.JSONDecodeError):
         return f'{operation} : {target} a renvoyé une réponse illisible au lieu des données attendues. Réessayez plus tard.'
-    if isinstance(exc, ValueError) and str(exc).strip():
+    if isinstance(exc, ValueError) and str(exc).strip() and validation:
         return f'{operation} : {safe_message(exc)}'
     if isinstance(exc, FileNotFoundError):
         return f'{operation} : le fichier nécessaire est introuvable. Importez-le à nouveau.'

@@ -520,6 +520,7 @@ async def get_post_view(request: Request, idea_id: str | None = None, request_id
                    pi.request_id::text, pr.subject AS request_subject,
                    COALESCE(pr.form_data->>'website', pr.form_data->>'site_web', '') AS website,
                    pv.id::text AS version_id, pv.post_text, pv.hashtags, pv.cta,
+                   pv.raw_version->>'editor_full_text' AS editor_full_text,
                    (SELECT count(*) FROM public.post_media pm WHERE pm.idea_id = pi.id AND pm.workspace_id=pi.workspace_id AND pm.status='ready' AND COALESCE(pm.public_url,pm.external_url,'')<>'') AS media_count,
                    COALESCE((
                        SELECT jsonb_agg(jsonb_build_object(
@@ -587,7 +588,7 @@ async def get_post_view(request: Request, idea_id: str | None = None, request_id
             "idea_id": d["idea_id"], "version_id": d["version_id"],
             "title": d["title"] or "", "hook": d["hook"] or "", "summary": d["summary"] or "",
             "post_title": (raw_idea.get("ready_post") or {}).get("title") or d["title"] or "",
-            "full_text": build_copy_ready_text(
+            "full_text": d["post_text"] if d.get("editor_full_text") == "true" else build_copy_ready_text(
                 raw_idea, d["post_text"],
                 version_hashtags=d["hashtags"], version_cta=d["cta"],
                 website=d.get("website") or "",
@@ -919,14 +920,15 @@ async def post_ideas_autosave(payload: dict = Body(...), user=Depends(require_au
     field = payload.get("field", "post_text")
     value = payload.get("value", "")
     if field != "post_text":
-        return JSONResponse({"success": False, "error": "INVALID_FIELD"}, status_code=400)
+        return JSONResponse({"success": False, "error": "INVALID_FIELD", "message": "Seul le texte du post peut être enregistré ici."}, status_code=400)
 
     pool = get_pool()
     async with pool.acquire() as conn:
         updated = await conn.fetchval(
             """
             UPDATE public.post_versions pv
-            SET post_text = $2
+            SET post_text = $2,
+                raw_version = COALESCE(pv.raw_version, '{}'::jsonb) || '{"editor_full_text":true}'::jsonb
             FROM public.post_ideas pi
             WHERE pi.id = $1::uuid AND pi.workspace_id = $3::uuid
               AND pv.id = pi.current_version_id

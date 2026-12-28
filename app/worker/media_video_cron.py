@@ -139,7 +139,7 @@ async def run_video_poll_cycle(limit: int = 3) -> dict:
                         updated_at=now()
                     WHERE id=$1::uuid
                     """,
-                    media_id, exception_message(exc, 'Generation video', 'OpenRouter')[:1200],
+                    media_id, exception_message(exc, 'Génération video', 'OpenRouter')[:1200],
                 )
             pending += 1
 

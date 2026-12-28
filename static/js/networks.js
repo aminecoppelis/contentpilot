@@ -291,7 +291,7 @@
         var response=await fetch(WEBHOOK_BASE+'/networks/buffer/channels',{
           method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:apiKey}),signal:controller.signal});
         var data=await response.json();
-        if(!response.ok||!data.success)throw new Error('Buffer discovery failed');
+        if(!response.ok||!data.success)throw new Error(data.message||window.t('js.net.buffer_channels_failed'));
         if(bufferLookup!==controller)return;
         data.channels.forEach(function(channel){
           if(channel.id===bufferOriginalChannel)return;
@@ -306,7 +306,7 @@
         status.textContent=data.partial?window.t('js.net.buffer_channels_partial'):
           (data.channels.length?'':window.t('js.net.buffer_no_channels'));
       }catch(error){
-        if(bufferLookup===controller){status.className='bufferStatus error';status.textContent=window.t('js.net.buffer_channels_failed');}
+        if(bufferLookup===controller){status.className='bufferStatus error';status.textContent=data?.message||window.t('js.net.buffer_channels_failed');}
       }finally{
         if(bufferLookup===controller){bufferLookup=null;bufferLoad.disabled=false;}
       }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 def _safe_tags_list(value) -> list[str]:
     """Port du safeTagsList n8n utilisé par la vue de consultation V90."""
@@ -59,7 +60,8 @@ def _normalize_copy_website(value: str | None) -> str:
 
 
 def _paragraph_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9à-ÿ]+", " ", str(value or "").casefold()).strip()
+    plain = unicodedata.normalize("NFKC", str(value or "").replace("\u0332", ""))
+    return re.sub(r"[^\w]+", " ", plain.casefold()).strip()
 
 
 def _is_hashtag_paragraph(value: str) -> bool:
@@ -117,6 +119,7 @@ def build_copy_ready_text(
     for paragraph in [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]:
         key = _paragraph_key(paragraph)
         if title_key and key == title_key:
+            post_title = paragraph
             continue
         if _is_hashtag_paragraph(paragraph):
             continue
@@ -131,7 +134,9 @@ def build_copy_ready_text(
     if action:
         paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
         action_key = _paragraph_key(action)
-        paragraphs = [p for p in paragraphs if _paragraph_key(p) != action_key]
+        if action_key:
+            action = next((p for p in paragraphs if _paragraph_key(p) == action_key), action)
+            paragraphs = [p for p in paragraphs if _paragraph_key(p) != action_key]
         body = "\n\n".join([*paragraphs, action]).strip()
 
     parts = [post_title, body]

@@ -168,6 +168,7 @@ Règles obligatoires :
 - Le texte du ready_post doit être directement publiable, sans consigne ni commentaire interne. Les emojis professionnels et le formatage social léger sont autorisés.
 - Le ready_post doit contenir un CTA clair.
 - Si un site web est fourni, ready_post.text doit contenir ce lien juste avant les hashtags, jamais après.
+- Isole l’accroche. Découpe le corps en paragraphes de 1 à 2 phrases courtes, une idée par paragraphe, séparés par une ligne vide.
 - Chaque ready_post.text doit se terminer par une seule action simple à demander au lecteur, séparée du paragraphe précédent par une ligne vide. Exemples : "Envoyez-moi DM pour en savoir plus", "Commentez DÉMO pour recevoir un exemple", "Contactez-nous pour une démonstration", "Écrivez-nous pour obtenir la checklist".
 - L'action doit être adaptée au format/réseau : LinkedIn = commentaire ou DM, Instagram/Reel/Short = commentaire ou DM, Article = prise de contact ou téléchargement, Démo produit = demander une démo.
 - N'ajoute pas plusieurs CTA concurrents : une seule action claire par post.
@@ -514,6 +515,7 @@ Règles impératives :
 - Ne transforme pas la liste des métriques brutes en paragraphe. Utilise-les seulement pour choisir un angle crédible.
 - Ne prétends pas avoir des résultats, études, clients ou chiffres qui ne sont pas fournis.
 - Le post doit être naturel, concret, professionnel et adapté au format demandé.
+- Isole l’accroche. Découpe le corps en paragraphes de 1 à 2 phrases courtes, une idée par paragraphe, séparés par une ligne vide.
 - Le post doit contenir une seule action claire, placée en dernier paragraphe.
 - ready_post.text doit mesurer entre 250 et 1 500 caractères.
 - Fournis entre 5 et 10 hashtags pertinents.

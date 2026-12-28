@@ -137,7 +137,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 @app.exception_handler(Exception)
 async def unexpected_exception_handler(request: Request, exc: Exception):
-    message = exception_message(exc, 'Le traitement de votre demande')
+    message = exception_message(exc, 'Le traitement de votre demande', validation=False)
     if 'text/html' in request.headers.get('accept', ''):
         return _render_error_page(request, badge='Erreur 500', title='Traitement interrompu',
                                   message=message, status_code=500)
