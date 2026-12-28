@@ -3,6 +3,8 @@ Routes de génération/gestion des posts — Cahier technique §6.3, §7.2-7.4.
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import json
 import re
 
@@ -116,9 +118,9 @@ async def post_ideas_generate(request: Request, user=Depends(require_auth)):
             payload=payload, user_id=user.id, workspace_id=user.active_workspace_id
         )
     except ValueError as exc:
-        return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": str(exc)}, status_code=422)
+        return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": exception_message(exc, 'Gestion des publications')}, status_code=422)
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"success": False, "error": "QUEUE_ERROR", "message": str(exc)}, status_code=500)
+        return JSONResponse({"success": False, "error": "QUEUE_ERROR", "message": exception_message(exc, 'Gestion des publications')}, status_code=500)
     post_generation.kick(job_id)
     redirect_url = f"/app/posts/view?request_id={request_id}&queued=1"
     wants_json = "application/json" in str(request.headers.get("accept") or "").lower() or "application/json" in content_type
@@ -256,7 +258,7 @@ async def post_ideas_action(request: Request, payload: dict = Body(...), user=De
         try:
             ai_result = await ai.modify_idea(idea, instructions, generation_context)
         except AIGenerationError as exc:
-            return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": str(exc)}, status_code=502)
+            return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": exception_message(exc, 'Gestion des publications')}, status_code=502)
 
         new_idea = ai_result.parsed["idea"]
         ready = new_idea.get("ready_post", {})
@@ -298,7 +300,7 @@ async def post_reformulate_prompt(payload: dict = Body(...), user=Depends(requir
     try:
         result = await ai.reformulate_prompt(payload)
     except AIGenerationError as exc:
-        return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": str(exc)}, status_code=502)
+        return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": exception_message(exc, 'Gestion des publications')}, status_code=502)
     return JSONResponse({"success": True, "data": result.parsed})
 
 
@@ -961,9 +963,9 @@ async def post_generate_more(request: Request, user=Depends(require_auth)):
             count=count, instructions=instructions,
         )
     except LookupError as exc:
-        return JSONResponse({"success": False, "error": "NOT_FOUND", "message": str(exc)}, status_code=404)
+        return JSONResponse({"success": False, "error": "NOT_FOUND", "message": exception_message(exc, 'Gestion des publications')}, status_code=404)
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"success": False, "error": "QUEUE_ERROR", "message": str(exc)}, status_code=500)
+        return JSONResponse({"success": False, "error": "QUEUE_ERROR", "message": exception_message(exc, 'Gestion des publications')}, status_code=500)
     post_generation.kick(job_id)
     return JSONResponse({
         "success": True, "async": True, "status": "queued", "generation_status": "queued",

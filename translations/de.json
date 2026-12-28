@@ -1543,5 +1543,8 @@
   "js.public.home": "Startseite",
   "js.public.home_body": "Erstellen Sie Texte, Bilder und Videos für Ihre sozialen Netzwerke. Bündeln Sie Ideen, Medien und geplante Beiträge mit Ihren Markenrichtlinien in einem Arbeitsbereich.",
   "js.site.home_title": "Social-Media-Inhalte erstellen, gestalten und veröffentlichen",
-  "js.site.preview": "Illustration des Erstellungsablaufs"
+  "js.site.preview": "Illustration des Erstellungsablaufs",
+  "pm.media.use_macaron": "Mein Markenlogo hinzufügen",
+  "pm.media.macaron_pos": "Position des Markenlogos",
+  "js.updated": "Aktualisiert"
 }

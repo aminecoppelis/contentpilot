@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from app.services.strategy_capabilities import STRATEGY_FORMAT_RULES
 
 
 # ---------------------------------------------------------------------------
@@ -558,6 +559,7 @@ Format exact :
 GENERATE_STRATEGY_PLAN_SYSTEM = (
     "Tu produis uniquement un objet JSON strictement valide, sans markdown. "
     "Tu génères le diagnostic complet et un plan d'actions compact, jamais les actions détaillées."
+    + STRATEGY_FORMAT_RULES
 )
 
 
@@ -634,11 +636,13 @@ CONTEXTE :
 GENERATE_STRATEGY_ACTIONS_SYSTEM = (
     "Tu produis uniquement un objet JSON strictement valide, sans markdown. "
     "Tu détailles exactement les actions demandées et conserves chaque plan_id à l'identique."
+    + STRATEGY_FORMAT_RULES
 )
 
 GENERATE_ADDITIONAL_ACTION_BLUEPRINTS_SYSTEM = (
     "Tu produis uniquement un objet JSON strictement valide, sans markdown. "
     "Tu ajoutes des actions originales à une stratégie existante sans modifier celle-ci."
+    + STRATEGY_FORMAT_RULES
 )
 
 

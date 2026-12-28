@@ -108,7 +108,8 @@ async def _search(endpoint: str, filters: dict, query: str, page: int, media_id:
         except (httpx.HTTPError, ValueError) as exc:
             if isinstance(exc, ValueError) and str(exc).startswith("La limite"):
                 raise
-            raise ValueError("La recherche Pixabay est indisponible. Vérifiez la clé API ou réessayez plus tard.") from None
+            from app.errors import exception_message
+            raise ValueError(exception_message(exc, 'Recherche de médias', 'Pixabay')) from exc
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         # Expired entries are removed to keep the cache bounded over time.
         for old in CACHE_DIR.glob("*.json"):

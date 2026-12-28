@@ -1820,5 +1820,8 @@
   "js.public.home": "Accueil",
   "js.public.home_body": "Créez des textes, des images et des vidéos pour vos réseaux sociaux. Retrouvez vos idées, vos médias et vos publications programmées dans un même espace, avec vos consignes de marque.",
   "js.site.home_title": "Créez, illustrez et publiez vos contenus sociaux",
-  "js.site.preview": "Illustration du parcours de création"
+  "js.site.preview": "Illustration du parcours de création",
+  "pm.media.use_macaron": "Ajouter mon macaron",
+  "pm.media.macaron_pos": "Position du macaron",
+  "js.updated": "Mis à jour"
 }

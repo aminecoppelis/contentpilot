@@ -6,6 +6,8 @@ prend en charge une fois ``scheduled_at <= now()``.
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import json
 import logging
 from typing import Any
@@ -193,10 +195,10 @@ async def _run_claimed_publication() -> dict:
                 async with pool.acquire() as conn:
                     await conn.execute("""UPDATE public.post_publications SET status='scheduled',
                         scheduled_at=now()+interval '1 minute', error_message=$3, updated_at=now()
-                        WHERE id=$1::uuid AND workspace_id=$2::uuid AND status='processing'""", publication_id, workspace_id, str(exc))
+                        WHERE id=$1::uuid AND workspace_id=$2::uuid AND status='processing'""", publication_id, workspace_id, exception_message(exc, 'Publication programmee'))
                 continue
             logger.exception("Publication programmée %s impossible", publication_id)
-            error_message = str(exc) or "La publication a échoué sans confirmation du fournisseur."
+            error_message = exception_message(exc, 'Publication programmee') or "La publication a échoué sans confirmation du fournisseur."
             outcome = {"error": error_message}
 
         status = "failed" if error_message else "published"

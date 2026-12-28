@@ -19,6 +19,8 @@ volume l'exige, on peut appeler `run_cycle()` plusieurs fois par tick
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import json
 import logging
 from dataclasses import dataclass
@@ -92,7 +94,7 @@ async def run_cycle() -> dict:
         async with pool.acquire() as conn:
             await conn.execute(sql("worker/maintenance.sql"))
     except Exception as exc:  # noqa: BLE001 - capture volontairement large ici
-        message = str(exc)
+        message = exception_message(exc, 'Execution du calendrier')
         # Une panne d'infrastructure (base injoignable, mot de passe refusé)
         # n'a rien à voir avec une tâche de génération : elle se règle côté
         # serveur, pas en relançant le worker. On journalise à chaque cycle
@@ -118,8 +120,8 @@ async def run_cycle() -> dict:
             row = await conn.fetchrow(sql("worker/claim_task.sql"))
     except Exception as exc:  # noqa: BLE001
         logger.exception("Worker claim error")
-        await _handle_stage_error(None, "claim", str(exc))
-        return {"stage": "claim_error", "detail": str(exc)}
+        await _handle_stage_error(None, "claim", exception_message(exc, 'Execution du calendrier'))
+        return {"stage": "claim_error", "detail": exception_message(exc, 'Execution du calendrier')}
 
     if row is None:
         # Aucun candidat : comportement normal du nœud Normalize claim result.
@@ -167,8 +169,8 @@ async def run_cycle() -> dict:
             prompt=task.prompt,
         )
     except AIGenerationError as exc:
-        await _handle_stage_error(task, "openrouter", str(exc))
-        return {"stage": "openrouter_error", "detail": str(exc), "calendar_id": task.calendar_id}
+        await _handle_stage_error(task, "openrouter", exception_message(exc, 'Execution du calendrier'))
+        return {"stage": "openrouter_error", "detail": exception_message(exc, 'Execution du calendrier'), "calendar_id": task.calendar_id}
 
     # --- Étape 4 : parsing strict n8n ------------------------------------------
     try:
@@ -184,8 +186,8 @@ async def run_cycle() -> dict:
         )
         idea = parsed["ideas"][0]
     except (AIContractError, KeyError, IndexError, ValueError, TypeError) as exc:
-        await _handle_stage_error(task, "parser", str(exc))
-        return {"stage": "parser_error", "detail": str(exc), "calendar_id": task.calendar_id}
+        await _handle_stage_error(task, "parser", exception_message(exc, 'Execution du calendrier'))
+        return {"stage": "parser_error", "detail": exception_message(exc, 'Execution du calendrier'), "calendar_id": task.calendar_id}
 
     # --- Étape 5 : sauvegarde (idempotente) ------------------------------------
     try:
@@ -198,8 +200,8 @@ async def run_cycle() -> dict:
         if save_row["save_status"] not in ("saved", "already_saved"):
             raise RuntimeError(f"save_status={save_row['save_status']}")
     except Exception as exc:  # noqa: BLE001
-        await _handle_stage_error(task, "save", str(exc))
-        return {"stage": "save_error", "detail": str(exc), "calendar_id": task.calendar_id}
+        await _handle_stage_error(task, "save", exception_message(exc, 'Execution du calendrier'))
+        return {"stage": "save_error", "detail": exception_message(exc, 'Execution du calendrier'), "calendar_id": task.calendar_id}
 
     # --- Étape 6 : liaison + clôture --------------------------------------------
     try:
@@ -212,8 +214,8 @@ async def run_cycle() -> dict:
         if not final_row["finalized"]:
             raise RuntimeError(f"finalization status={final_row['status']}")
     except Exception as exc:  # noqa: BLE001
-        await _handle_stage_error(task, "finalization", str(exc))
-        return {"stage": "finalization_error", "detail": str(exc), "calendar_id": task.calendar_id}
+        await _handle_stage_error(task, "finalization", exception_message(exc, 'Execution du calendrier'))
+        return {"stage": "finalization_error", "detail": exception_message(exc, 'Execution du calendrier'), "calendar_id": task.calendar_id}
 
     # --- Étape 7 : notification immédiate de validation -----------------------
     # La finalisation SQL place le sujet ET l'idée en ready_for_review.
@@ -404,7 +406,7 @@ async def _handle_stage_error(task: ClaimedTask | None, stage: str, message: str
                             updated_at = now()
                         WHERE id=$1::uuid
                         """,
-                        task.calendar_id, str(exc)[:1800],
+                        task.calendar_id, exception_message(exc, 'Execution du calendrier')[:1800],
                     )
             except Exception:  # noqa: BLE001
                 logger.exception("Worker: impossible de journaliser l'échec SMTP en base")

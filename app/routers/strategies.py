@@ -3,6 +3,8 @@ Routes des stratégies de croissance IA — Cahier technique §6.6, §7.7, §9.5
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import asyncio
 import json
 import logging
@@ -96,7 +98,7 @@ async def _reschedule_calendar_task(conn, *, calendar_id: str, strategy_id: str,
         future = _parse_future_planned_for(planned_for, timezone_name)
     except ValueError as exc:
         return {"success": False, "error": "PAST_OR_INVALID_DATETIME",
-                "message": str(exc), "status_code": 422}
+                "message": exception_message(exc, 'Gestion de la strategie'), "status_code": 422}
 
     # Même principe que V90 : une tâche finale n'est plus modifiable ; une tâche
     # sans sujet actif est réarmée et tous les verrous/erreurs worker sont nettoyés.
@@ -711,7 +713,7 @@ async def _generate_strategy_in_background(payload: dict, user, strategy_id: str
                     || jsonb_build_object('generation_error',$2::text), updated_at=now()
                 WHERE id=$1::uuid
                 """,
-                strategy_id, str(exc)[:3500],
+                strategy_id, exception_message(exc, 'Gestion de la strategie')[:3500],
             )
 
 
@@ -916,10 +918,10 @@ async def post_strategies_analyze(payload: dict = Body(...), user=Depends(requir
         result = await ai.generate_strategy(context)
     except AIGenerationError as exc:
         logger.error("AI strategy generation failed (502): %s", exc)
-        return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": str(exc)}, status_code=502)
+        return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": exception_message(exc, 'Gestion de la strategie')}, status_code=502)
     except Exception as exc:
         logger.exception("Unexpected error during strategy analysis: %s", exc)
-        return JSONResponse({"success": False, "error": "INTERNAL_ERROR", "message": str(exc)}, status_code=500)
+        return JSONResponse({"success": False, "error": "INTERNAL_ERROR", "message": exception_message(exc, 'Gestion de la strategie')}, status_code=500)
 
     actions = result.parsed.get("actions", [])
     strategy_data = result.parsed.get("strategy", {})
@@ -1067,10 +1069,10 @@ async def post_strategy_generate_more_actions(payload: dict = Body(...), user=De
         )
     except AIGenerationError as exc:
         logger.error("Additional strategy actions generation failed: %s", exc)
-        return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": str(exc)}, status_code=502)
+        return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED", "message": exception_message(exc, 'Gestion de la strategie')}, status_code=502)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Unexpected additional strategy actions error strategy_id=%s", strategy_id)
-        return JSONResponse({"success": False, "error": "INTERNAL_ERROR", "message": str(exc)}, status_code=500)
+        return JSONResponse({"success": False, "error": "INTERNAL_ERROR", "message": exception_message(exc, 'Gestion de la strategie')}, status_code=500)
 
     generated_actions = list(result.parsed.get("actions") or [])
     if len(generated_actions) != count:
@@ -1360,12 +1362,12 @@ async def post_strategies_action(request: Request, payload: dict = Body(...), us
             # Le n8n convertit le datetime local du navigateur en ISO avant SQL.
             planned_for = _parse_future_planned_for(planned_for, user.timezone).isoformat()
         except ValueError as exc:
-            return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": str(exc)}, status_code=422)
+            return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": exception_message(exc, 'Gestion de la strategie')}, status_code=422)
     elif action in {"schedule_action_posts", "generate_action_posts"} and planned_for:
         try:
             planned_for = _parse_future_planned_for(planned_for, user.timezone).isoformat()
         except ValueError as exc:
-            return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": str(exc)}, status_code=422)
+            return JSONResponse({"success": False, "error": "VALIDATION_ERROR", "message": exception_message(exc, 'Gestion de la strategie')}, status_code=422)
 
     update_fields = {
         "strategy_title": str(effective_payload.get("title") or effective_payload.get("strategy_title") or "").strip()[:180],
@@ -1621,6 +1623,6 @@ async def post_generate_instructions(payload: dict = Body(...), user=Depends(req
         result = await ai.reformulate_prompt(context)
     except AIGenerationError as exc:
         return JSONResponse({"success": False, "error": "AI_GENERATION_FAILED",
-                              "message": str(exc)}, status_code=502)
+                              "message": exception_message(exc, 'Gestion de la strategie')}, status_code=502)
 
     return JSONResponse({"success": True, "data": {"instructions": result.parsed.get("prompt", "")}})

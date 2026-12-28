@@ -6,6 +6,8 @@ n'est appelée au moment où l'utilisateur clique sur « Programmer ».
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import json
 from datetime import datetime, timezone
 
@@ -251,7 +253,7 @@ async def post_ideas_publish(payload: dict = Body(...), user=Depends(require_aut
             try:
                 base_response['youtube'] = video_options(target.get('youtube'))
             except YouTubeError as exc:
-                results.append({'account_id': account_id, 'platform': platform, 'status': 'failed', 'error': str(exc)})
+                results.append({'account_id': account_id, 'platform': platform, 'status': 'failed', 'error': exception_message(exc, 'Publication sur le reseau social')})
                 continue
         initial_status = "scheduled" if publish_mode == "scheduled" else "processing"
         if transport_provider == 'youtube':
@@ -311,7 +313,7 @@ async def post_ideas_publish(payload: dict = Body(...), user=Depends(require_aut
                 text=final_text, publish_content_type=content_type,
             )
         except Exception as exc:  # noqa: BLE001
-            outcome = {"error": str(exc)}
+            outcome = {"error": exception_message(exc, 'Publication sur le reseau social')}
         error_message = outcome_error(outcome)
         status = "failed" if error_message else "published"
         response_payload = {**base_response, "provider_response": outcome}

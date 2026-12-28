@@ -123,30 +123,33 @@ async def get_channel(api_key: str, channel_id: str) -> httpx.Response:
 
 async def discover_channels(api_key: str) -> tuple[list[dict], bool]:
     """List the social channels available to the supplied key across its organizations."""
+    from app.errors import provider_message
     async def query_data(query: str) -> dict:
         response = await asyncio.wait_for(buffer_graphql_request(api_key, query), timeout=12)
         response.raise_for_status()
         data = response.json()
-        if not isinstance(data, dict) or data.get('errors') or not isinstance(data.get('data'), dict):
-            raise ValueError('Invalid Buffer GraphQL response')
+        if isinstance(data, dict) and data.get('errors'):
+            raise ValueError(provider_message('Buffer', response.status_code, data))
+        if not isinstance(data, dict) or not isinstance(data.get('data'), dict):
+            raise ValueError('Buffer a renvoyé une réponse sans données de compte. Réessayez plus tard.')
         return data['data']
 
     account = (await query_data('query GetOrganizations { account { organizations { id name } } }')).get('account')
     organizations = account.get('organizations') if isinstance(account, dict) else None
     if not isinstance(organizations, list):
-        raise ValueError('Missing Buffer organizations')
+        raise ValueError('Buffer n’a pas retourné la liste des organisations de ce compte. Vérifiez son accès aux organisations dans Buffer.')
     concurrency = asyncio.Semaphore(4)
 
     async def organization_channels(organization):
         if not isinstance(organization, dict) or not isinstance(organization.get('id'), str) or not organization['id']:
-            raise ValueError('Invalid Buffer organization')
+            raise ValueError('Buffer a retourné une organisation sans identifiant exploitable.')
         org_id = _esc_graphql(organization['id'])
         async with concurrency:
             data = await query_data(f'query GetChannels {{ channels(input: {{ organizationId: "{org_id}" }}) '
                                     '{ id name displayName service } }')
         channels = data.get('channels')
         if not isinstance(channels, list):
-            raise ValueError('Missing Buffer channels')
+            raise ValueError('Buffer n’a pas retourné les canaux de cette organisation. Vérifiez les comptes sociaux connectés dans Buffer.')
         return [
             {'id': channel['id'], 'name': str(channel.get('displayName') or channel.get('name') or channel['id']),
              'service': str(channel.get('service') or ''), 'organization': str(organization.get('name') or '')}
@@ -157,7 +160,7 @@ async def discover_channels(api_key: str) -> tuple[list[dict], bool]:
                                                    return_exceptions=True), timeout=20)
     successes = [result for result in results if isinstance(result, list)]
     if results and not successes:
-        raise ValueError('Could not read Buffer channels')
+        raise results[0]
     channels = {}
     for group in successes:
         for channel in group:

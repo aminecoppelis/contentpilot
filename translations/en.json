@@ -1820,5 +1820,8 @@
   "js.public.home": "Home",
   "js.public.home_body": "Create text, images and videos for your social networks. Keep your ideas, media and scheduled posts in one workspace, with your brand guidelines.",
   "js.site.home_title": "Create, illustrate and publish your social content",
-  "js.site.preview": "Illustration of the content creation workflow"
+  "js.site.preview": "Illustration of the content creation workflow",
+  "pm.media.use_macaron": "Add my brand badge",
+  "pm.media.macaron_pos": "Brand badge position",
+  "js.updated": "Updated"
 }

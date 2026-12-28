@@ -5,6 +5,8 @@ et reste récupérable après redémarrage grâce à ``post_generation_jobs``.
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import asyncio
 import json
 import logging
@@ -355,17 +357,17 @@ async def process_job(job_id: str | None = None) -> dict[str, Any]:
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute(
                 "UPDATE public.post_generation_jobs SET status=$2,last_error=$3,locked_until=NULL,finished_at=CASE WHEN $2='failed' THEN now() ELSE NULL END,updated_at=now() WHERE id=$1::uuid",
-                str(job["id"]), "failed" if final else "retry", str(exc)[:4000],
+                str(job["id"]), "failed" if final else "retry", exception_message(exc, 'Generation du post', 'OpenRouter')[:4000],
             )
             if final:
                 if mode == "append":
                     await conn.execute(
                         "UPDATE public.post_requests SET status=$3::text,last_error=$2,updated_at=now() WHERE id=$1::uuid",
-                        request_id, str(exc)[:4000], append_final_status,
+                        request_id, exception_message(exc, 'Generation du post', 'OpenRouter')[:4000], append_final_status,
                     )
                 else:
-                    await conn.execute("UPDATE public.post_requests SET status='failed',last_error=$2,updated_at=now() WHERE id=$1::uuid", request_id, str(exc)[:4000])
-        return {"stage": "failed" if final else "retry", "request_id": request_id, "detail": str(exc), "mode": mode}
+                    await conn.execute("UPDATE public.post_requests SET status='failed',last_error=$2,updated_at=now() WHERE id=$1::uuid", request_id, exception_message(exc, 'Generation du post', 'OpenRouter')[:4000])
+        return {"stage": "failed" if final else "retry", "request_id": request_id, "detail": exception_message(exc, 'Generation du post', 'OpenRouter'), "mode": mode}
 
 
 def kick(job_id: str) -> None:

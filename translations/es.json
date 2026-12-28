@@ -1543,5 +1543,8 @@
   "js.public.home": "Inicio",
   "js.public.home_body": "Crea textos, imágenes y vídeos para tus redes sociales. Reúne ideas, medios y publicaciones programadas en un mismo espacio, con tus pautas de marca.",
   "js.site.home_title": "Crea, ilustra y publica tu contenido social",
-  "js.site.preview": "Ilustración del proceso de creación"
+  "js.site.preview": "Ilustración del proceso de creación",
+  "pm.media.use_macaron": "Añadir mi distintivo de marca",
+  "pm.media.macaron_pos": "Posición del distintivo",
+  "js.updated": "Actualizado"
 }

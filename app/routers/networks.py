@@ -4,6 +4,8 @@ OAuth Meta/Instagram avec état anti-CSRF (Cahier technique §3.7).
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import asyncio
 import json
 import logging
@@ -596,7 +598,7 @@ async def post_networks_action(payload: dict = Body(...), user=Depends(require_a
                 try:
                     await disconnect(conn, account_id, user.active_workspace_id)
                 except YouTubeError as exc:
-                    return JSONResponse({'success': False, 'message': str(exc)}, status_code=502)
+                    return JSONResponse({'success': False, 'message': exception_message(exc, 'Connexion au reseau social')}, status_code=502)
                 return JSONResponse({"success": True, "message": "Connexion supprimée."})
             await conn.execute(
                 "UPDATE public.app_social_accounts SET deleted_at=now(), is_active=false, updated_at=now() "
@@ -672,11 +674,12 @@ async def post_buffer_channels(payload: dict = Body(...), user=Depends(require_a
 
     key = payload.get('api_key')
     if not isinstance(key, str) or not 0 < len(key.strip()) <= 4096 or any(char.isspace() for char in key.strip()):
-        return JSONResponse({'success': False, 'error': 'BUFFER_KEY_REQUIRED'}, status_code=422)
+        return JSONResponse({'success': False, 'error': 'BUFFER_KEY_REQUIRED', 'message': 'Renseignez une clé API Buffer valide, sans espaces.'}, status_code=422)
     try:
         channels, partial = await discover_channels(key.strip())
-    except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
-        return JSONResponse({'success': False, 'error': 'BUFFER_DISCOVERY_FAILED'}, status_code=502)
+    except (httpx.HTTPError, ValueError, asyncio.TimeoutError) as exc:
+        return JSONResponse({'success': False, 'error': 'BUFFER_DISCOVERY_FAILED',
+                             'message': exception_message(exc, 'Chargement des comptes', 'Buffer')}, status_code=502)
     return JSONResponse({'success': True, 'channels': channels, 'partial': partial}, headers={'Cache-Control': 'no-store'})
 
 
@@ -712,10 +715,10 @@ async def post_buffer_save(payload: dict = Body(...), user=Depends(require_auth)
     try:
         auth_resp = await test_user_access(effective_api_key)
         if auth_resp.status_code >= 400:
-            raise ValueError("Clé Buffer invalide ou refusée par l'API.")
+            auth_resp.raise_for_status()
         channel_resp = await get_channel(effective_api_key, channel_id)
         if channel_resp.status_code >= 400:
-            raise ValueError("Channel ID Buffer invalide ou inaccessible avec cette clé.")
+            channel_resp.raise_for_status()
         channel_data = channel_resp.json() if channel_resp.content else {}
         if isinstance(channel_data, dict) and channel_data.get("errors"):
             first = channel_data["errors"][0] if channel_data["errors"] else {}
@@ -726,7 +729,7 @@ async def post_buffer_save(payload: dict = Body(...), user=Depends(require_auth)
         service = str(channel.get("service") or "").strip().lower()
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"success": False, "error": "BUFFER_AUTH_FAILED",
-                             "message": str(exc) or "Validation Buffer impossible."}, status_code=422)
+                             "message": exception_message(exc, 'Validation de la connexion', 'Buffer')}, status_code=422)
 
     metadata_patch = {
         "connection_provider": "buffer",
@@ -1269,7 +1272,7 @@ async def post_meta_config_test(payload: dict = Body(...), user=Depends(require_
             })
             data = resp.json()
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"success": False, "error": "NETWORK_ERROR", "message": str(exc)}, status_code=502)
+        return JSONResponse({"success": False, "error": "NETWORK_ERROR", "message": exception_message(exc, 'Connexion au reseau social')}, status_code=502)
 
     ok = bool(data.get("access_token"))
     message = ("Identifiants valides." if ok

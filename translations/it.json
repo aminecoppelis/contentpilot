@@ -1543,5 +1543,8 @@
   "js.public.home": "Home",
   "js.public.home_body": "Crea testi, immagini e video per i tuoi social network. Riunisci idee, media e post programmati in un unico spazio, con le tue linee guida di marca.",
   "js.site.home_title": "Crea, illustra e pubblica i tuoi contenuti social",
-  "js.site.preview": "Illustrazione del processo di creazione"
+  "js.site.preview": "Illustrazione del processo di creazione",
+  "pm.media.use_macaron": "Aggiungi il mio marchio",
+  "pm.media.macaron_pos": "Posizione del marchio",
+  "js.updated": "Aggiornato"
 }

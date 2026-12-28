@@ -20,7 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from fastapi.exceptions import HTTPException
+from fastapi.exceptions import HTTPException, RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_settings
@@ -29,6 +29,7 @@ from app.migrations import apply_pending
 from app.logging_config import setup_logging
 from app.dependencies.auth import AuthRequiredHTML
 from app.worker.scheduler import start_scheduler, shutdown_scheduler
+from app.errors import http_message, exception_message, validation_fields
 
 from app.routers import (auth, posts, media, publish, networks, strategies, workspace,
                           admin, listing, media_proxy, table_preferences, publication_calendar, youtube, prospecting)
@@ -104,18 +105,43 @@ async def auth_required_html_handler(request: Request, exc: AuthRequiredHTML):
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     if isinstance(exc.detail, dict):
-        return JSONResponse(exc.detail, status_code=exc.status_code)
+        data = {"success": False, **exc.detail}
+        data.setdefault("message", http_message(exc.status_code))
+        return JSONResponse(data, status_code=exc.status_code, headers=exc.headers)
+    from http import HTTPStatus
+    default_details = {item.phrase for item in HTTPStatus}
+    message = str(exc.detail) if exc.detail and exc.detail not in default_details else http_message(exc.status_code)
     accepts_html = "text/html" in request.headers.get("accept", "")
     if accepts_html:
         return _render_error_page(
             request,
             badge="Erreur " + str(exc.status_code),
             title="Page introuvable" if exc.status_code == 404 else "Une erreur est survenue",
-            message=str(exc.detail or "La ressource demandée n'est pas disponible."),
+            message=message,
             status_code=exc.status_code,
         )
-    return JSONResponse({"success": False, "error": "HTTP_ERROR", "message": str(exc.detail)},
-                        status_code=exc.status_code)
+    return JSONResponse({"success": False, "error": "HTTP_ERROR", "message": message},
+                        status_code=exc.status_code, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    fields = validation_fields(exc.errors())
+    message = ' '.join(field['message'] for field in fields)
+    if 'text/html' in request.headers.get('accept', ''):
+        return _render_error_page(request, badge='Erreur 422', title='Informations à corriger',
+                                  message=message, status_code=422)
+    return JSONResponse({'success': False, 'error': 'VALIDATION_ERROR',
+                         'message': message, 'fields': fields}, status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(request: Request, exc: Exception):
+    message = exception_message(exc, 'Le traitement de votre demande')
+    if 'text/html' in request.headers.get('accept', ''):
+        return _render_error_page(request, badge='Erreur 500', title='Traitement interrompu',
+                                  message=message, status_code=500)
+    return JSONResponse({'success': False, 'error': 'INTERNAL_ERROR', 'message': message}, status_code=500)
 
 
 def _render_error_page(request: Request, *, badge: str, title: str, message: str,

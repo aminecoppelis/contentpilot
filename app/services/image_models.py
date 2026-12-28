@@ -145,7 +145,8 @@ async def get_image_models() -> dict[str, ImageModel]:
             if _models and now - _loaded_at < MAX_STALE_SECONDS:
                 _refresh_at = min(now + 60, _loaded_at + MAX_STALE_SECONDS)
                 return _models
-            raise CatalogUnavailable("Impossible de charger les modèles d’image. Réessaie dans un instant.") from exc
+            from app.errors import exception_message
+            raise CatalogUnavailable(exception_message(exc, 'Chargement des modèles d’image', 'OpenRouter')) from exc
         _models = models
         _loaded_at = now
         _refresh_at = now + CACHE_SECONDS

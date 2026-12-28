@@ -4,6 +4,8 @@ Les modèles et les paramètres OpenRouter sont gérés par media_generation.
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import json
 from io import BytesIO
 from pathlib import Path
@@ -83,7 +85,7 @@ async def search_pixabay(q: str = Query(..., min_length=1, max_length=100),
         data["has_more"] = page * page_size < data["total"]
         return JSONResponse({"success": True, "data": data})
     except ValueError as exc:
-        return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
+        return JSONResponse({"success": False, "message": exception_message(exc, 'Recherche de medias', 'Pixabay')}, status_code=422)
 
 
 @router.post("/media/pixabay/import")
@@ -113,7 +115,7 @@ async def import_pixabay(payload: dict = Body(...), user=Depends(require_auth)):
         else:
             url = pixabay.photo_url(hit.get("largeImageURL") or hit.get("webformatURL") or "")
     except ValueError as exc:
-        return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
+        return JSONResponse({"success": False, "message": exception_message(exc, 'Import du media', 'Pixabay')}, status_code=422)
     metadata = json.dumps({"provider": "pixabay", "pixabay_id": pixabay_id,
                            "author": hit.get("user", ""), "source_page": hit.get("pageURL", "")})
     if media_type == "video":
@@ -143,7 +145,7 @@ async def _import_pixabay_video(idea_id: str, workspace_id: str, url: str, metad
                     raise ValueError("Pixabay n’a pas retourné une vidéo MP4 valide.")
                 file_path, file_name, size_bytes = await _store_video_chunks(media_id, head, ".mp4", chunks)
     except ValueError as exc:
-        return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
+        return JSONResponse({"success": False, "message": exception_message(exc, 'Gestion des images et videos', 'OpenRouter')}, status_code=422)
     except httpx.HTTPError:
         return JSONResponse({"success": False, "message": "Téléchargement Pixabay indisponible."}, status_code=502)
     public_url = _public_url(file_name)
@@ -210,10 +212,9 @@ async def post_ideas_media_assist(payload: dict = Body(...), user=Depends(requir
             duration=int(payload.get("duration") or 6),
         )
     except httpx.HTTPStatusError as exc:
-        detail = exc.response.text[:800] if exc.response is not None else str(exc)
-        return JSONResponse({"success": False, "error": "AI_ASSIST_FAILED", "message": f"OpenRouter a refusé l'aide média : {detail}"}, status_code=502)
+        return JSONResponse({"success": False, "error": "AI_ASSIST_FAILED", "message": exception_message(exc, 'Aide à la création du média', 'OpenRouter')}, status_code=502)
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"success": False, "error": "AI_ASSIST_FAILED", "message": str(exc)}, status_code=502)
+        return JSONResponse({"success": False, "error": "AI_ASSIST_FAILED", "message": exception_message(exc, 'Gestion des images et videos', 'OpenRouter')}, status_code=502)
     return JSONResponse({"success": True, "data": {"instructions": instructions, "media_type": media_type}})
 
 
@@ -222,7 +223,7 @@ async def list_image_models(user=Depends(require_auth)):
     try:
         models = await get_image_models()
     except CatalogUnavailable as exc:
-        return JSONResponse({"success": False, "message": str(exc)}, status_code=503)
+        return JSONResponse({"success": False, "message": exception_message(exc, 'Chargement des modeles d\u2019image', 'OpenRouter')}, status_code=503)
     return {"success": True, "data": [model.public_info() for model in models.values()],
             "aliases": {legacy: key for legacy, key in LEGACY_IDS.items() if key in models and legacy not in models}}
 
@@ -324,9 +325,9 @@ async def post_ideas_image(payload: dict = Body(...), user=Depends(require_auth)
         async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE public.post_media SET status='error', generation_status='error', error_message=$2 WHERE id=$1::uuid",
-                media_row["media_id"], str(exc),
+                media_row["media_id"], exception_message(exc, 'Generation de l\u2019image', 'OpenRouter'),
             )
-        return JSONResponse({"success": False, "error": "MEDIA_GENERATION_FAILED", "message": str(exc)}, status_code=502)
+        return JSONResponse({"success": False, "error": "MEDIA_GENERATION_FAILED", "message": exception_message(exc, 'Generation de l\u2019image', 'OpenRouter')}, status_code=502)
 
 
 @router.post("/post-ideas-video")
@@ -406,9 +407,9 @@ async def post_ideas_video(payload: dict = Body(...), user=Depends(require_auth)
         async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE public.post_media SET status='error', generation_status='error', error_message=$2 WHERE id=$1::uuid",
-                media_row["media_id"], str(exc),
+                media_row["media_id"], exception_message(exc, 'Generation de la video', 'OpenRouter'),
             )
-        return JSONResponse({"success": False, "error": "MEDIA_GENERATION_FAILED", "message": str(exc)}, status_code=502)
+        return JSONResponse({"success": False, "error": "MEDIA_GENERATION_FAILED", "message": exception_message(exc, 'Generation de la video', 'OpenRouter')}, status_code=502)
 
 
 @router.get("/post-ideas-video/status")
@@ -470,10 +471,10 @@ async def get_video_status(media_id: str, user=Depends(require_auth)):
         return JSONResponse({"success": True, "data": {"status": status or "running"}})
     except httpx.HTTPError as exc:
         return JSONResponse({"success": False, "error": "VIDEO_STATUS_FAILED",
-                             "message": f"Statut vidéo indisponible : {exc}"}, status_code=502)
+                             "message": exception_message(exc, 'Vérification de la vidéo', 'OpenRouter')}, status_code=502)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"success": False, "error": "VIDEO_STATUS_FAILED",
-                             "message": str(exc) or "Lecture du statut vidéo impossible."}, status_code=502)
+                             "message": exception_message(exc, 'Verification de la video', 'OpenRouter') or "Lecture du statut vidéo impossible."}, status_code=502)
 
 
 MAX_IMAGE_UPLOAD = 20 * 1024 * 1024
@@ -557,7 +558,7 @@ async def post_ideas_media_upload(idea_id: str = Form(...), file: UploadFile = F
                 media_type, suffix, mime = _uploaded_media_format(data)
                 file_path, file_name, size_bytes = _write_media(media_id, data, suffix)
         except ValueError as exc:
-            return JSONResponse({"success": False, "message": str(exc)}, status_code=422)
+            return JSONResponse({"success": False, "message": exception_message(exc, 'Import du fichier')}, status_code=422)
         url = _public_url(file_name)
         try:
             async with get_pool().acquire() as conn:
@@ -620,9 +621,9 @@ async def post_ideas_media_import(payload: dict = Body(...), user=Depends(requir
         async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE public.post_media SET status='error', generation_status='error', error_message=$2, updated_at=now() WHERE id=$1::uuid",
-                media_row["media_id"], str(exc),
+                media_row["media_id"], exception_message(exc, 'Import depuis une adresse'),
             )
-        return JSONResponse({"success": False, "error": "MEDIA_IMPORT_FAILED", "message": str(exc)}, status_code=422)
+        return JSONResponse({"success": False, "error": "MEDIA_IMPORT_FAILED", "message": exception_message(exc, 'Import depuis une adresse')}, status_code=422)
 
 
 @router.post("/media-select")

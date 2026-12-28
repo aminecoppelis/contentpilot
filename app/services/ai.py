@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import httpx
 from app.config import get_settings
+from app.errors import exception_message, provider_message
 from app.services import prompts
 from app.services import strategy_n8n_prompts
 from app.services.ai_contracts import (
@@ -22,12 +23,13 @@ from app.services.ai_contracts import (
     normalize_strategy_action_batch,
     normalize_strategy_plan,
     normalize_worker_post,
+    validate_strategy_formats,
 )
 
 logger = logging.getLogger("services.ai")
 
 
-class AIGenerationError(Exception):
+class AIGenerationError(ValueError):
     pass
 
 
@@ -123,7 +125,7 @@ async def _call_openrouter(
 ) -> _Completion:
     settings = get_settings()
     if not settings.openrouter_api_key:
-        raise AIGenerationError("OPENROUTER_API_KEY manquante")
+        raise AIGenerationError("Génération IA non configurée : demandez à l’administrateur de renseigner la clé OpenRouter sur le serveur.")
 
     selected_model = str(model or settings.openrouter_model).strip() or settings.openrouter_model
     payload: dict[str, Any] = {
@@ -160,8 +162,7 @@ async def _call_openrouter(
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            detail = response.text[:1200]
-            raise AIGenerationError(f"OpenRouter HTTP {response.status_code}: {detail}") from exc
+            raise AIGenerationError(exception_message(exc, 'Génération IA', 'OpenRouter')) from exc
 
         try:
             data = response.json()
@@ -179,7 +180,7 @@ async def _call_openrouter(
                 json_mode_used=json_mode_used,
             )
         except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise AIGenerationError(f"Réponse OpenRouter invalide: {exc}; payload={response.text[:1000]}") from exc
+            raise AIGenerationError("OpenRouter a renvoyé une réponse vide ou dans un format inexploitable. Relancez la génération ; si cela persiste, changez de modèle IA.") from exc
 
 
 async def write_prospecting_json(instructions: str, context: dict, max_tokens: int) -> dict:
@@ -361,7 +362,7 @@ async def _run_agent(
             budget = min(max_output, max(budget + 2048, int(budget * 1.6)))
             continue
         except Exception as exc:  # noqa: BLE001
-            failures.append(f"tentative {attempt}: appel OpenRouter inattendu: {exc}")
+            failures.append(f"tentative {attempt}: {exception_message(exc, 'Génération IA', 'OpenRouter')}")
             if attempt >= attempts:
                 break
             budget = min(max_output, max(budget + 2048, int(budget * 1.6)))
@@ -408,12 +409,10 @@ async def _run_agent(
             max(budget + 2048, int(budget * (1.8 if truncated else 1.4))),
         )
 
-    preview_start = _extract_json_candidate(last_raw)[:700]
-    preview_end = _extract_json_candidate(last_raw)[-350:] if last_raw else ""
-    diagnostic = " | ".join(failures[-attempts:]) or "aucun diagnostic"
+    diagnostic = failures[-1] if failures else "Le fournisseur n’a retourné aucune réponse exploitable."
     raise AIGenerationError(
-        f"{agent_name}: impossible d'obtenir un JSON complet et conforme après {attempts} tentative(s). "
-        f"{diagnostic}. Début: {preview_start!r} Fin: {preview_end!r}"
+        f"La génération IA n’a pas abouti après {attempts} tentative(s). "
+        f"Cause du dernier échec : {diagnostic}. Vérifiez les paramètres indiqués avant de relancer."
     )
 
 
@@ -654,6 +653,7 @@ def _normalize_additional_blueprints(parsed: Any, context: dict | None = None) -
     seen_titles: set[str] = set()
     for index, raw in enumerate(raw_blueprints, start=1):
         item = raw if isinstance(raw, dict) else {}
+        validate_strategy_formats(item)
         plan_id = str(item.get("plan_id") or f"add_{index}").strip()[:40]
         title = str(item.get("title") or "").strip()[:180]
         title_key = re.sub(r"[\W_]+", " ", title.casefold(), flags=re.UNICODE).strip()

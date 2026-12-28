@@ -5,12 +5,13 @@ Ne pas modifier sans comparer au workflow de référence.
 from __future__ import annotations
 
 import json
+from app.services.strategy_capabilities import STRATEGY_FORMAT_RULES
 
 STRATEGY_MODEL = "openai/gpt-4o-mini"
 STRATEGY_MAX_TOKENS = 5000
 STRATEGY_TEMPERATURE = 0.3
 
-POST_ACTIONS_ONLY = """
+POST_ACTIONS_ONLY = STRATEGY_FORMAT_RULES + """
 
 CONTRAINTE PRODUIT PRIORITAIRE — ACTIONS DE POSTS UNIQUEMENT
 - Chaque action doit obligatoirement produire un contenu publiable et planifiable sur le réseau social.

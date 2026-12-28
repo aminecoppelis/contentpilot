@@ -6,6 +6,8 @@ MP4 dans ``public-media/`` dès que le fournisseur fournit l'URL de télécharge
 """
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import json
 import logging
 
@@ -137,7 +139,7 @@ async def run_video_poll_cycle(limit: int = 3) -> dict:
                         updated_at=now()
                     WHERE id=$1::uuid
                     """,
-                    media_id, str(exc)[:1200],
+                    media_id, exception_message(exc, 'Generation video', 'OpenRouter')[:1200],
                 )
             pending += 1
 

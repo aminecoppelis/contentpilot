@@ -1,6 +1,8 @@
 """Worker persistant des images IA, parité du branchement asynchrone n8n V90."""
 from __future__ import annotations
 
+from app.errors import exception_message
+
 import asyncio
 import json
 import logging
@@ -134,8 +136,8 @@ async def run_image_generation_cycle(media_id: str | None = None) -> dict:
                 UPDATE public.post_media SET status=$2,generation_status=$3,error_message=$4,
                   metadata=(COALESCE(metadata,'{}'::jsonb)-'image_lock_until'),updated_at=now()
                 WHERE id=$1::uuid
-                """, mid, "error" if final else "pending", "error" if final else "retry", str(exc)[:3000])
-        return {"stage":"failed" if final else "retry","media_id":mid,"detail":str(exc)}
+                """, mid, "error" if final else "pending", "error" if final else "retry", exception_message(exc, 'Generation image', 'OpenRouter')[:3000])
+        return {"stage":"failed" if final else "retry","media_id":mid,"detail":exception_message(exc, 'Generation image', 'OpenRouter')}
 
 
 def kick_image_generation(media_id: str) -> None:

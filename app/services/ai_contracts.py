@@ -12,10 +12,21 @@ import json
 import re
 import unicodedata
 from urllib.parse import urlparse
+from app.services.strategy_capabilities import unsupported_strategy_format
 
 
 class AIContractError(ValueError):
     """La réponse est du JSON valide mais ne respecte pas le contrat attendu."""
+
+
+def validate_strategy_formats(value: Any) -> None:
+    unsupported = unsupported_strategy_format(value)
+    if unsupported:
+        raise AIContractError(
+            f"Format non pris en charge : {unsupported}. Remplace cette proposition "
+            "par un seul post texte, avec une image unique ou une vidéo unique. "
+            "Conserve le sujet et le CTA, et adapte aussi le titre, le livrable et media_prefill."
+        )
 
 
 def _dict(value: Any) -> dict:
@@ -347,6 +358,8 @@ def normalize_strategy(parsed: Any, context: dict | None = None) -> dict:
         raise AIContractError("La stratégie ne contient pas de title.")
     strategy["title"] = title
     strategy["objective_already_reached"] = _bool(strategy.get("objective_already_reached"), False)
+    for pillar in _list(strategy.get("content_pillars")):
+        validate_strategy_formats(_dict(pillar).get("formats"))
 
     diagnostic = _dict(strategy.get("diagnostic"))
     for key in (
@@ -408,6 +421,7 @@ def normalize_strategy(parsed: Any, context: dict | None = None) -> dict:
         action = deepcopy(_dict(raw_action))
         if not action:
             continue
+        validate_strategy_formats(action)
         action["title"] = _text(action.get("title"))
         action["description"] = _text(action.get("description"))
         if not action["title"] or not action["description"]:
@@ -508,6 +522,7 @@ def normalize_strategy_plan(parsed: Any, context: dict | None = None) -> dict:
         item = deepcopy(_dict(raw))
         if not item:
             continue
+        validate_strategy_formats(item)
         plan_id = _text(item.get("plan_id") or f"a{index + 1}")
         if not plan_id or plan_id in seen:
             raise AIContractError("Chaque action_blueprint doit avoir un plan_id unique.")
