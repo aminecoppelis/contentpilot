@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ page_heading }} · {{ t('app.name') }}{% endblock %}
-{% block extra_style %}<link rel="stylesheet" href="/static/css/consultation.css?v=20261223-image-models"><link rel="stylesheet" href="/static/css/post-flow.css?v=3-editor-journey"><link rel="stylesheet" href="/static/css/post-editor.css?v=1">{% endblock %}
+{% block extra_style %}<link rel="stylesheet" href="/static/css/consultation.css?v=20261229-publish-dropdown-scroll"><link rel="stylesheet" href="/static/css/post-flow.css?v=3-editor-journey"><link rel="stylesheet" href="/static/css/post-editor.css?v=1">{% endblock %}
 {% block content %}
 <header class="header" id="posts-view-header">
   <div>
@@ -307,7 +307,7 @@ window.__PG_VIEW = {
   publicationJobs: {{ publication_jobs | default([]) | tojson }}
 };
 </script>
-<script src="/static/js/consultation.js?v=41-schedule"></script>
+<script src="/static/js/consultation.js?v=42-publish-dropdown-scroll"></script>
 <script src="/static/js/edit-schedule.js?v=1"></script>
 <script src="/static/js/post-flow.js?v=4-media-review"></script>
 <script src="/static/js/post-editor.js?v=1"></script>

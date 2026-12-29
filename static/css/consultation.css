@@ -379,3 +379,4 @@ body{background:#f7f8fa}
 #youtubeFields input,#youtubeFields select,#youtubeFields textarea{box-sizing:border-box;width:100%;max-width:100%;font:inherit}
 #youtubeFields p,[data-youtube-progress] p{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 [data-youtube-progress] progress{width:100%;accent-color:var(--brand,#3b82f6)}
+.publishAccountDropdown{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
