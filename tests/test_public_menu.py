@@ -3,12 +3,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.i18n import SUPPORTED_LOCALES, translate
 from app.routers import auth, legal, public_pages
+from app.dependencies.auth import get_current_user
+from app.models.auth import AuthUser
 
 
 class PublicMenuTests(unittest.TestCase):
     def setUp(self):
-        app=FastAPI();app.include_router(public_pages.router);app.include_router(legal.router);app.include_router(auth.router,prefix='/app')
-        self.client=TestClient(app)
+        self.app=FastAPI();self.app.include_router(public_pages.router);self.app.include_router(legal.router);self.app.include_router(auth.router,prefix='/app')
+        self.client=TestClient(self.app)
 
     def test_public_pages_have_local_links_and_all_languages(self):
         for locale in SUPPORTED_LOCALES:
@@ -33,13 +35,22 @@ class PublicMenuTests(unittest.TestCase):
                 for language in SUPPORTED_LOCALES:self.assertIn('value="'+language+'"',html)
                 if locale=='ar':self.assertIn('dir="rtl"',html)
 
-    def test_home_is_public_and_does_not_redirect_to_dashboard(self):
+    def test_home_remains_public_for_anonymous_visitors(self):
         response=self.client.get('/?lang=fr',follow_redirects=False)
         self.assertEqual(response.status_code,200)
         self.assertNotIn('location',response.headers)
         self.assertIn('publicHomeHero',response.text)
         self.assertIn(translate('js.site.home_title','fr'),response.text)
         self.assertIn('Illustration du parcours',response.text)
+
+    def test_home_redirects_authenticated_users_to_dashboard(self):
+        user=AuthUser(id='user',email='user@example.com',session_id='session',request_token='token')
+        self.app.dependency_overrides[get_current_user]=lambda:user
+
+        response=self.client.get('/',follow_redirects=False)
+
+        self.assertEqual(response.status_code,302)
+        self.assertEqual(response.headers['location'],'/app/dashboard')
 
     def test_contact_prepares_email_without_claiming_delivery(self):
         html=self.client.get('/contact?lang=fr').text

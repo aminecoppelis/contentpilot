@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from app.dependencies.auth import get_current_user
 from app.templating import templates
 
 router=APIRouter(tags=['Public pages'])
@@ -10,7 +11,10 @@ def render_page(request,section):
 
 
 @router.get('/',response_class=HTMLResponse)
-async def home(request:Request):return render_page(request,'home')
+async def home(request:Request, user=Depends(get_current_user)):
+    if user:
+        return RedirectResponse('/app/dashboard',status_code=302)
+    return render_page(request,'home')
 
 
 @router.get('/offers',response_class=HTMLResponse)
