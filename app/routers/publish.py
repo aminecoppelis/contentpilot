@@ -9,6 +9,11 @@ from __future__ import annotations
 from app.errors import exception_message
 
 import json
+from uuid import UUID
+from asyncpg import UniqueViolationError
+from pydantic import BaseModel, AwareDatetime
+from fastapi import HTTPException
+from app.services.social_accounts import fetch_accessible_account
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, Depends
@@ -123,6 +128,84 @@ def _validate_publication_combination(provider: str, platform: str, content_type
     if service and platform and platform not in service and provider == "buffer":
         return f"Le canal Buffer sélectionné ne correspond pas à {platform}."
     return None
+
+
+class ScheduleEdit(BaseModel):
+    account_id: UUID
+    scheduled_at: AwareDatetime
+    revision: AwareDatetime
+    youtube: dict | None = None
+
+
+@router.put("/post-publications/{publication_id}/schedule")
+async def edit_schedule(publication_id: UUID, edit: ScheduleEdit, user=Depends(require_auth)):
+    from app.routers.networks import _normalize_buffer_platform
+    from app.services.youtube import video_options, YouTubeError
+
+    workspace = user.active_workspace_id
+    if edit.scheduled_at <= datetime.now(timezone.utc):
+        raise HTTPException(422, "Choisissez une date et une heure futures.")
+    async with get_pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow("""
+                SELECT pp.platform, pp.publication_type, pp.response, pp.media_url_snapshot,
+                       pm.media_type, pp.media_id
+                FROM public.post_publications pp
+                JOIN public.post_ideas pi ON pi.id=pp.idea_id AND pi.workspace_id=pp.workspace_id
+                JOIN public.post_requests pr ON pr.id=pi.request_id AND pr.workspace_id=pi.workspace_id
+                LEFT JOIN public.post_media pm ON pm.id=pp.media_id AND pm.workspace_id=pp.workspace_id
+                WHERE pp.id=$1 AND pp.workspace_id=$2 AND pp.status='scheduled'
+                  AND pp.publish_mode='scheduled' AND pp.scheduled_at>now()
+                  AND pp.youtube_upload_ciphertext IS NULL
+                  AND COALESCE(pp.updated_at,pp.created_at)=$3
+                  AND pi.deleted_at IS NULL AND pr.deleted_at IS NULL
+                FOR UPDATE OF pp""", publication_id, workspace, edit.revision)
+            if not row:
+                raise HTTPException(409, "Cet envoi a changé ou a déjà commencé. Actualisez la page.")
+            account_id = str(edit.account_id)
+            account = await fetch_accessible_account(conn, account_id, workspace, active_only=True)
+            if not account:
+                raise HTTPException(422, "Ce compte est inactif ou inaccessible dans cette entreprise.")
+            provider = account["provider"]
+            metadata = _json_object(account["metadata"])
+            platform = _normalize_buffer_platform(metadata.get("service")) if provider == "buffer" else provider
+            if (provider not in ("buffer", "youtube", "instagram", "facebook")
+                    or (provider == "buffer" and not metadata.get("service"))
+                    or (provider == "instagram" and metadata.get("connection_provider") == "meta_facebook")):
+                raise HTTPException(422, "Cette connexion ne permet pas de publier sur ce réseau.")
+            kind = row["media_type"] or "none"
+            if (row["media_id"] or row["media_url_snapshot"]) and kind == "none":
+                raise HTTPException(422, "Le média programmé est introuvable. Vérifiez le média du post.")
+            content_type = (row["publication_type"] if platform == row["platform"]
+                            else _infer_content_type(platform, kind, {}, {}))
+            error = _validate_publication_combination(provider, platform, content_type, kind, metadata)
+            if error:
+                raise HTTPException(422, error)
+            response = _json_object(row["response"])
+            previous = response.get("social_account_id")
+            response.update(social_account_id=account_id, transport_provider=provider,
+                            platform=platform, publish_content_type=content_type, published_by_user_id=user.id)
+            if platform == "youtube":
+                try:
+                    response["youtube"] = video_options(edit.youtube or response.get("youtube"))
+                except YouTubeError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+            else:
+                response.pop("youtube", None)
+            try:
+                await conn.execute("""
+                    UPDATE public.post_publications SET scheduled_at=$3, platform=$4,
+                        publication_type=$5, response=$6::jsonb, updated_at=now()
+                    WHERE id=$1 AND workspace_id=$2""",
+                    publication_id, workspace, edit.scheduled_at, platform, content_type, json.dumps(response))
+            except UniqueViolationError as exc:
+                raise HTTPException(409, "Un envoi est déjà prévu pour ce compte.") from exc
+            await conn.execute("""
+                INSERT INTO public.post_activity_logs (workspace_id,entity_type,entity_id,action,details)
+                VALUES ($1,'post_publication',$2,'rescheduled',$3::jsonb)""",
+                workspace, publication_id, json.dumps(dict(previous_account_id=previous, account_id=account_id,
+                    scheduled_at=edit.scheduled_at.isoformat(), changed_by=user.id)))
+    return {"success": True}
 
 
 @router.post("/post-ideas-publish")

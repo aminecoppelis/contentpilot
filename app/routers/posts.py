@@ -521,6 +521,15 @@ async def get_post_view(request: Request, idea_id: str | None = None, request_id
                    COALESCE(pr.form_data->>'website', pr.form_data->>'site_web', '') AS website,
                    pv.id::text AS version_id, pv.post_text, pv.hashtags, pv.cta,
                    pv.raw_version->>'editor_full_text' AS editor_full_text,
+                   (SELECT jsonb_agg(jsonb_build_object(
+                       'id',pp.id,'account',pp.response->>'social_account_id',
+                       'name',a.display_name,'platform',pp.platform,'date',pp.scheduled_at,
+                       'revision',COALESCE(pp.updated_at,pp.created_at)) ORDER BY pp.scheduled_at)
+                    FROM public.post_publications pp
+                    LEFT JOIN public.app_social_accounts a ON a.id::text=pp.response->>'social_account_id'
+                    WHERE pp.idea_id=pi.id AND pp.workspace_id=pi.workspace_id
+                      AND pp.status='scheduled' AND pp.publish_mode='scheduled'
+                      AND pp.youtube_upload_ciphertext IS NULL AND pp.scheduled_at>now()) AS schedules,
                    (SELECT count(*) FROM public.post_media pm WHERE pm.idea_id = pi.id AND pm.workspace_id=pi.workspace_id AND pm.status='ready' AND COALESCE(pm.public_url,pm.external_url,'')<>'') AS media_count,
                    COALESCE((
                        SELECT jsonb_agg(jsonb_build_object(
@@ -585,6 +594,7 @@ async def get_post_view(request: Request, idea_id: str | None = None, request_id
 
         selected = next((m for m in media if m.get("media_role") == "cover"), None)
         ideas.append({
+            "schedules": _load(d.get("schedules"), []) or [],
             "idea_id": d["idea_id"], "version_id": d["version_id"],
             "title": d["title"] or "", "hook": d["hook"] or "", "summary": d["summary"] or "",
             "post_title": (raw_idea.get("ready_post") or {}).get("title") or d["title"] or "",

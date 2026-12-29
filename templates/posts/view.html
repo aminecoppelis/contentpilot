@@ -224,6 +224,18 @@
     </details>
 
     <div class="actions postFlowPublication">
+      {% if not read_only %}{% for job in idea.schedules %}
+      <details class="scheduleEdit" style="width:100%;margin-bottom:12px" data-job="{{ job.id }}"
+               data-account="{{ job.account }}" data-revision="{{ job.revision }}" data-platform="{{ job.platform }}">
+        <summary style="cursor:pointer">{{ t('common.edit') }} · {{ t('pv.act.scheduled') }} · {{ job.platform|capitalize }} · {{ job.name or '' }} · <time datetime="{{ job.date }}">{{ job.date }}</time></summary>
+        <form style="display:grid;gap:12px;margin:12px 0">
+          <label class="field">{{ t('pm.pub.datetime') }} <input required type="datetime-local" name="when" step="1"></label>
+          <label class="field">{{ t('pm.pub.accounts') }} <select required name="account"></select></label>
+          <div role="alert"></div>
+          <button type="submit" class="ok" disabled>{{ t('common.save') }}</button>
+        </form>
+      </details>
+      {% endfor %}{% endif %}
       <div class="reviewNote" id="review-note-{{ i }}" {% if not idea.review_note %}style="display:none"{% endif %}>
         {% if idea.review_note %}<b>{{ t('pv.note.reject') if idea.review_action == 'Refuser' else t('pv.note.approve') }}</b>
         <span>{{ idea.review_note }}</span>{% endif %}
@@ -246,7 +258,7 @@
         </span>{% endif %}
         <button type="button" id="share-btn-{{ i }}" onclick="shareIdea({{ i }}, this)" class="edit"
                 title="{{ t('pv.act.share.title') }}">{{ t('pv.act.share') }}</button>
-        {% if not read_only and not idea.is_published %}<button type="button" id="publish-btn-{{ i }}" onclick="openPublishModal({{ i }})" class="ok"
+        {% if not read_only %}<button type="button" id="publish-btn-{{ i }}" onclick="openPublishModal({{ i }})" class="ok"
                 title="{{ t('js.post_flow.publish_options') }}">{{ t('js.post_flow.publish_options') }}</button>{% endif %}
       </div>
     </div>
@@ -295,7 +307,8 @@ window.__PG_VIEW = {
   publicationJobs: {{ publication_jobs | default([]) | tojson }}
 };
 </script>
-<script src="/static/js/consultation.js?v=40-image-catalog"></script>
+<script src="/static/js/consultation.js?v=41-schedule"></script>
+<script src="/static/js/edit-schedule.js?v=1"></script>
 <script src="/static/js/post-flow.js?v=4-media-review"></script>
 <script src="/static/js/post-editor.js?v=1"></script>
 {% endblock %}

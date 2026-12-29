@@ -9,10 +9,10 @@ class EditorPresentationTests(unittest.TestCase):
         self.assertRegex(html, r'<article[^>]+id="card-0"[^>]+data-flow-step="0"')
         self.assertRegex(html, r'<article[^>]+id="card-1"[^>]+data-flow-step="2"')
 
-    def test_published_content_does_not_offer_publication_in_any_language(self):
+    def test_published_content_can_be_sent_to_another_network(self):
         for locale in SUPPORTED_LOCALES:
             html = render(locale, published=True)
-            self.assertNotIn('id="publish-btn-', html)
+            self.assertIn('id="publish-btn-0"', html)
             self.assertNotIn('id="validation-actions-', html)
             self.assertIn('data-flow-step="2"', html)
 

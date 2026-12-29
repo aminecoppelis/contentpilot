@@ -15,6 +15,9 @@ def render(locale, platform='linkedin', read_only=False, published=False, select
         ideas[selected_index].update(selected_media_id='cover', media=[{
             'id': 'cover', 'url': 'https://example.com/cover.jpg', 'media_type': 'image', 'media_role': 'cover',
         }])
+    if __name__ == '__main__':
+        ideas[0]['schedules'] = [dict(id='job', account='ig', platform='instagram', name='Studio',
+            date='2099-01-02T12:00:00Z', revision='2026-03-01T10:00:00Z')]
     return env.get_template('posts/view.html').render(
         t=lambda key, **kwargs: translate(key, locale, **kwargs),
         ideas=ideas, ideas_json=ideas, request_id='request', page_heading='Example subject',

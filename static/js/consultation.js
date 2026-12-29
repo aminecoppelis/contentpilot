@@ -1190,7 +1190,7 @@
     if(wrap)wrap.style.display=mode==='scheduled'?'block':'none';if(dt)dt.required=mode==='scheduled';if(mode)clearPublishFieldError('publishModeWrap','publishModeError');if(mode!=='scheduled')clearPublishFieldError('publishDateWrap','publishDateError');updatePublishTypeVisibility();if(confirm){confirm.disabled=false;confirm.textContent=mode==='scheduled'?window.t('pm.pub.when.schedule'):window.t('pv.act.publish');}
   }
   window.openPublishModal=async function(i){
-    if(ideaAt(i).is_published)return;
+    if(VIEW.readOnly)return;
     currentPublishIndex=i;var idea=ideaAt(i),modal=document.getElementById('publishModal');
     var ytTitle=document.getElementById('youtubeTitle');if(ytTitle){ytTitle.value=String(idea.title||idea.ready_post&&idea.ready_post.title||'').slice(0,100);document.getElementById('youtubeDescription').value=(postBox(i)||{}).value||'';document.getElementById('youtubeTags').value='';document.getElementById('youtubePrivacy').value='private';document.getElementById('youtubeKids').value='';}
     document.getElementById('publishModalIdea').innerHTML='<b>#'+(Number(i)+1)+' · '+esc(idea.ready_post&&idea.ready_post.title||idea.title||window.t('js.post'))+'</b><br><span>'+esc(idea.recommended_format||window.t('js.pub.format_undefined'))+'</span>';
@@ -1243,9 +1243,9 @@
         if(!response.ok||!body.success){host.textContent=window.t('yt.progress_unavailable');return;}
         var job=body.data||{};host.replaceChildren();
         var text=document.createElement('p');host.appendChild(text);
-        if(job.status==='failed'){text.textContent=job.error_message||window.t('js.pub.failed');if(publishButton&&!ideaAt(index).is_published)publishButton.disabled=false;return;}
+        if(job.status==='failed'){text.textContent=job.error_message||window.t('js.pub.failed');if(publishButton)publishButton.disabled=false;return;}
         if(job.status==='published'){
-          ideaAt(index).is_published=true;if(publishButton){publishButton.hidden=true;publishButton.style.display='none';}
+          ideaAt(index).is_published=true;if(publishButton)publishButton.disabled=false;
           text.textContent=window.t('yt.confirmed');
           if(['public','private','unlisted'].includes(job.video_privacy))text.textContent+=' '+window.t('yt.privacy')+' : '+window.t('yt.'+job.video_privacy);
           if(job.video_url&&/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]+$/.test(job.video_url)){var link=document.createElement('a');link.href=job.video_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=window.t('yt.open');host.appendChild(link);}return;
