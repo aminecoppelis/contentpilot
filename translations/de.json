@@ -1546,5 +1546,11 @@
   "js.site.preview": "Illustration des Erstellungsablaufs",
   "pm.media.use_macaron": "Mein Markenlogo hinzufügen",
   "pm.media.macaron_pos": "Position des Markenlogos",
-  "js.updated": "Aktualisiert"
+  "js.updated": "Aktualisiert",
+  "pm.media.video_model": "Videomodell",
+  "pm.media.resolution": "Auflösung",
+  "pm.media.audio": "Ton erzeugen",
+  "js.video.estimate": "Nur Video",
+  "js.video.variable_cost": "Endpreis variabel",
+  "js.video.no_price": "Preis für diese Einstellungen nicht verfügbar"
 }

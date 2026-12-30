@@ -1823,5 +1823,11 @@
   "js.site.preview": "Illustration du parcours de création",
   "pm.media.use_macaron": "Ajouter mon macaron",
   "pm.media.macaron_pos": "Position du macaron",
-  "js.updated": "Mis à jour"
+  "js.updated": "Mis à jour",
+  "pm.media.video_model": "Modèle vidéo",
+  "pm.media.resolution": "Résolution",
+  "pm.media.audio": "Générer le son",
+  "js.video.estimate": "Vidéo seule",
+  "js.video.variable_cost": "Coût final variable",
+  "js.video.no_price": "Tarif indisponible pour ces réglages"
 }

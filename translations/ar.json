@@ -1546,5 +1546,11 @@
   "js.site.preview": "رسم توضيحي لمسار إنشاء المحتوى",
   "pm.media.use_macaron": "إضافة شعار علامتي التجارية",
   "pm.media.macaron_pos": "موضع الشعار",
-  "js.updated": "تم التحديث"
+  "js.updated": "تم التحديث",
+  "pm.media.video_model": "نموذج الفيديو",
+  "pm.media.resolution": "الدقة",
+  "pm.media.audio": "توليد الصوت",
+  "js.video.estimate": "الفيديو فقط",
+  "js.video.variable_cost": "التكلفة النهائية متغيرة",
+  "js.video.no_price": "السعر غير متاح لهذه الإعدادات"
 }

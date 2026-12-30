@@ -1546,5 +1546,11 @@
   "js.site.preview": "Иллюстрация процесса создания контента",
   "pm.media.use_macaron": "Добавить мой логотип",
   "pm.media.macaron_pos": "Положение логотипа",
-  "js.updated": "Обновлено"
+  "js.updated": "Обновлено",
+  "pm.media.video_model": "Видеомодель",
+  "pm.media.resolution": "Разрешение",
+  "pm.media.audio": "Создать звук",
+  "js.video.estimate": "Только видео",
+  "js.video.variable_cost": "Итоговая стоимость может меняться",
+  "js.video.no_price": "Цена для этих настроек недоступна"
 }

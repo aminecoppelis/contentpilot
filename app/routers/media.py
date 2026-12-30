@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 
 from app.database import get_pool
 from app.dependencies.auth import require_auth
-from app.services import media_generation as media_gen
+from app.services import media_generation as media_gen, video_models
 from app.services.image_models import CatalogUnavailable, LEGACY_IDS, get_image_models
 from app.services.image_result import (
     apply_brand_badge, find_image_source as _find_image_source, image_bytes as _image_bytes,
@@ -330,6 +330,15 @@ async def post_ideas_image(payload: dict = Body(...), user=Depends(require_auth)
         return JSONResponse({"success": False, "error": "MEDIA_GENERATION_FAILED", "message": exception_message(exc, 'Génération de l\u2019image', 'OpenRouter')}, status_code=502)
 
 
+@router.get("/media/video-models")
+async def list_video_models(user=Depends(require_auth)):
+    try:
+        models = await video_models.get_video_models()
+    except RuntimeError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, status_code=503)
+    return {"success": True, "data": list(models.values()), "default": video_models.DEFAULT}
+
+
 @router.post("/post-ideas-video")
 async def post_ideas_video(payload: dict = Body(...), user=Depends(require_auth)):
     """
@@ -346,11 +355,9 @@ async def post_ideas_video(payload: dict = Body(...), user=Depends(require_auth)
         return JSONResponse({"success": False, "error": "VALIDATION_ERROR",
                               "message": "Le post ne contient pas assez de contenu pour préparer la vidéo."}, status_code=422)
     try:
-        duration = int(payload.get("duration", 6) or 6)
-    except (TypeError, ValueError):
-        return JSONResponse({"success": False, "error": "VALIDATION_ERROR",
-                             "message": "Durée vidéo invalide."}, status_code=422)
-    duration = max(1, min(60, duration))
+        options = video_models.settings_for(await video_models.get_video_models(), payload)
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, status_code=422 if isinstance(exc, ValueError) else 503)
 
     pool = get_pool()
     async with pool.acquire() as conn:
@@ -365,12 +372,7 @@ async def post_ideas_video(payload: dict = Body(...), user=Depends(require_auth)
 
     try:
         result = await media_gen.create_video(
-            prompt=prompt,
-            aspect_ratio=str(payload.get("aspect_ratio") or "9:16"),
-            duration=duration,
-            quality="haute" if str(payload.get("quality") or "standard").lower() == "haute" else "standard",
-            model=media_gen.VIDEO_MODEL_DEFAULT,
-            generate_audio=bool(payload.get("generate_audio", False)),
+            prompt=prompt, options=options,
             frame_image_url=payload.get("first_frame_url"),
         )
         if not isinstance(result, dict):
@@ -389,10 +391,9 @@ async def post_ideas_video(payload: dict = Body(...), user=Depends(require_auth)
                 media_row["media_id"], json.dumps({
                     "polling_url": polling_url, "job_id": job_id or None, "openrouter_job_id": job_id or None,
                     "raw_create_response": result,
-                    "video_model": media_gen.VIDEO_MODEL_DEFAULT,
-                    "quality": "haute" if str(payload.get("quality") or "standard").lower() == "haute" else "standard",
-                    "aspect_ratio": str(payload.get("aspect_ratio") or "9:16"),
-                    "duration": duration,
+                    "video_model": options["model"], "resolution": options.get("resolution"),
+                    "video_quality": options.get("quality"), "generate_audio": options.get("generate_audio", False),
+                    "aspect_ratio": options.get("aspect_ratio"), "duration": options["duration"],
                     "visual_style": str(payload.get("visual_style") or payload.get("video_style") or "").strip(),
                     "user_instructions": str(payload.get("scenario") or payload.get("user_instructions") or "").strip(),
                     "first_frame_url": str(payload.get("first_frame_url") or "").strip() or None,

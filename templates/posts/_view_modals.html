@@ -155,6 +155,18 @@
       </div>
 
       <div id="videoOptions" style="display:none">
+        <div class="field">
+          <label for="videoModel"><b>{{ t('pm.media.video_model') }}</b></label>
+          <select id="videoModel" class="mediaSelect" disabled></select>
+          <span id="videoCatalogStatus" role="status"></span>
+          <output id="videoPrice" aria-live="polite" style="display:block;margin-top:8px;font-weight:600"></output>
+          <button type="button" id="videoRetry" hidden>{{ t('js.image_models.retry') }}</button>
+        </div>
+        <div class="mediaTwoCols">
+          <label class="field">{{ t('pm.media.resolution') }}<select id="videoResolution" class="mediaSelect"></select></label>
+          <label class="field">{{ t('pm.media.quality') }}<select id="videoQuality" class="mediaSelect"></select></label>
+        </div>
+        <label class="field"><input type="checkbox" id="videoAudio"> {{ t('pm.media.audio') }}</label>
         <div class="field" id="videoStyleField">
           <label><b>{{ t('pm.media.vid_style') }} <span class="requiredStar">*</span></b></label>
           <div id="videoStyleSelect" class="miniMultiSelect"></div>
@@ -163,18 +175,11 @@
         <div class="mediaTwoCols">
           <div class="field">
             <label for="videoDuration"><b>{{ t('pm.media.duration') }}</b></label>
-            <select id="videoDuration" class="mediaSelect">
-              <option value="4">{{ t('pm.media.sec', n=4) }}</option><option value="6" selected>{{ t('pm.media.sec', n=6) }}</option><option value="8">{{ t('pm.media.sec', n=8) }}</option>
-              <option value="10">{{ t('pm.media.sec', n=10) }}</option><option value="12">{{ t('pm.media.sec', n=12) }}</option><option value="15">{{ t('pm.media.sec', n=15) }}</option>
-            </select>
+            <select id="videoDuration" class="mediaSelect"></select>
           </div>
           <div class="field" id="videoAspectField">
-            <label><b>{{ t('pm.media.format') }}</b></label>
-            <select id="videoAspect" hidden><option value="9:16" selected>9:16</option><option value="16:9">16:9</option></select>
-            <details class="aspectPicker" data-aspect-select="videoAspect">
-              <summary><span class="aspectShape" data-aspect-current-shape></span><span class="aspectSummaryText"><b data-aspect-current-label>9:16</b><small data-aspect-current-description>{{ t('pm.aspect.9_16') }}</small></span><span class="aspectChevron">⌃</span></summary>
-              <div class="aspectOptions"><button type="button" data-aspect-value="9:16"><b>9:16</b><small>{{ t('pm.aspect.9_16.s') }}</small></button><button type="button" data-aspect-value="16:9"><b>16:9</b><small>{{ t('pm.aspect.16_9v.s') }}</small></button></div>
-            </details>
+            <label for="videoAspect"><b>{{ t('pm.media.format') }}</b></label>
+            <select id="videoAspect" class="mediaSelect"></select>
           </div>
         </div>
         <div class="field" id="videoFirstFrameField">

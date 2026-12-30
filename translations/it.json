@@ -1546,5 +1546,11 @@
   "js.site.preview": "Illustrazione del processo di creazione",
   "pm.media.use_macaron": "Aggiungi il mio marchio",
   "pm.media.macaron_pos": "Posizione del marchio",
-  "js.updated": "Aggiornato"
+  "js.updated": "Aggiornato",
+  "pm.media.video_model": "Modello video",
+  "pm.media.resolution": "Risoluzione",
+  "pm.media.audio": "Genera audio",
+  "js.video.estimate": "Solo video",
+  "js.video.variable_cost": "Costo finale variabile",
+  "js.video.no_price": "Prezzo non disponibile per queste impostazioni"
 }

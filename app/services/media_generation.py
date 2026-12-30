@@ -4,16 +4,7 @@ Génération d'images et de vidéos IA via OpenRouter.
 - Image : POST /v1/images, avec références facultatives pour les modifications.
   Les modèles et leurs paramètres sont publiés dans GET /v1/images/models.
 
-- Vidéo : "Préparer payload vidéo robuste" + "OpenRouter - Créer vidéo"
-    - Modèle 'x-ai/grok-imagine-video' -> POST /v1/videos
-      payload: {model, prompt, aspect_ratio, duration, resolution:'480p'|'720p',
-                temperature:0.4, generate_audio?, frame_images?}
-    - Réponse asynchrone : contient `polling_url` (à interroger périodiquement)
-      puis `video_content_download_url` une fois prêt (voir §3 pour le polling).
-
-Toutes les limites de prompt (GROK_IMAGE_PROMPT_MAX=6200 pour l'image,
-GROK_VIDEO_PROMPT_MAX=3600 pour la vidéo) et la température fixe (0.4 pour
-la vidéo) sont reprises telles quelles depuis le code source.
+- Vidéo : modèles et paramètres issus du catalogue OpenRouter /videos/models.
 """
 from __future__ import annotations
 
@@ -27,11 +18,11 @@ from app.services.image_models import LEGACY_IDS, ImageModel, get_image_models, 
 
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
-VIDEO_MODEL_DEFAULT = "x-ai/grok-imagine-video"
+
 
 GROK_IMAGE_PROMPT_MAX = 6200
 GROK_VIDEO_PROMPT_MAX = 3600
-GROK_VIDEO_TEMPERATURE = 0.4
+
 
 
 def _headers() -> dict:
@@ -152,7 +143,7 @@ async def generate_media_instructions(
         system = (
             "Tu es un directeur créatif B2B. Rédige uniquement des instructions de génération vidéo en français, "
             "sans markdown ni préambule. Le scénario doit être concret, visuel, cohérent et directement exploitable "
-            "par Grok Imagine Video. N'invente aucun chiffre ni preuve. Garde le sujet visible entièrement dans le cadre."
+            "par le modèle vidéo choisi. N'invente aucun chiffre ni preuve. Garde le sujet visible entièrement dans le cadre."
         )
         user = f"""Post et contexte :\n{context[:6000]}\n\nFormat : {aspect_ratio}. Durée : {duration} secondes. Style(s) : {style_text or 'à proposer'}.\nInstructions existantes à améliorer si présentes : {current_instructions[:2500]}\n\nProduis une instruction/scénario de moins de {limit} caractères. Les 0 à 2 premières secondes doivent avoir un hook visuel clair, puis montrer le problème, la solution en action et le résultat."""
     else:
@@ -276,35 +267,16 @@ def video_status_info(payload: dict | None, *, fallback_job_id: str = "") -> dic
         "error": error,
     }
 
-ALLOWED_VIDEO_DURATIONS = [4, 6, 8, 10, 12, 15]
-
-
-def _closest_duration(value: int) -> int:
-    return min(ALLOWED_VIDEO_DURATIONS, key=lambda d: abs(d - value))
-
-
-async def create_video(
-    *, prompt: str, aspect_ratio: str = "9:16", duration: int = 6,
-    quality: str = "standard", model: str = VIDEO_MODEL_DEFAULT,
-    generate_audio: bool = False, frame_image_url: str | None = None,
-) -> dict:
-    resolution = "720p" if quality == "haute" else "480p"
-    payload = {
-        "model": model,
-        "prompt": prompt[:GROK_VIDEO_PROMPT_MAX],
-        "aspect_ratio": aspect_ratio,
-        "duration": _closest_duration(duration),
-        "resolution": resolution,
-        "temperature": GROK_VIDEO_TEMPERATURE,
-    }
-    if generate_audio:
-        payload["generate_audio"] = True
+async def create_video(*, prompt: str, options: dict, frame_image_url: str | None = None) -> dict:
+    payload = {**options, "prompt": prompt[:GROK_VIDEO_PROMPT_MAX]}
+    if frame_image_url and not frame_image_url.startswith(("https://", "data:image/")):
+        raise ValueError("La première image doit être accessible en HTTPS ou importée depuis un fichier.")
     if frame_image_url and frame_image_url.startswith(("https://", "data:image/")):
         payload["frame_images"] = [{
             "type": "image_url", "image_url": {"url": frame_image_url}, "frame_type": "first_frame",
         }]
 
-    async with httpx.AsyncClient(base_url=OPENROUTER_BASE, timeout=120) as client:
+    async with httpx.AsyncClient(base_url=get_settings().openrouter_base_url, timeout=120) as client:
         resp = await client.post("/videos", headers=_headers(), json=payload)
         resp.raise_for_status()
         return resp.json()  # contient normalement `polling_url`

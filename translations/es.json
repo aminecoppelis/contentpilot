@@ -1546,5 +1546,11 @@
   "js.site.preview": "Ilustración del proceso de creación",
   "pm.media.use_macaron": "Añadir mi distintivo de marca",
   "pm.media.macaron_pos": "Posición del distintivo",
-  "js.updated": "Actualizado"
+  "js.updated": "Actualizado",
+  "pm.media.video_model": "Modelo de vídeo",
+  "pm.media.resolution": "Resolución",
+  "pm.media.audio": "Generar audio",
+  "js.video.estimate": "Solo vídeo",
+  "js.video.variable_cost": "Coste final variable",
+  "js.video.no_price": "Precio no disponible para estos ajustes"
 }
