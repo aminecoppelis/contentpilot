@@ -220,6 +220,7 @@ header.topbar,
 .mediaInspirationRow .mediaDownload{background:#f1f5f9;color:#0f172a;padding:9px 12px}
 .mediaTwoCols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
 .mediaTwoCols>.field{min-width:0;margin-top:0!important}
+.mediaTwoCols>.field[hidden]{display:none!important}
 .aspectPicker{position:relative;width:100%;border:1px solid #cbd5e1;border-radius:16px;background:#fff;overflow:visible}
 .aspectPicker>summary{list-style:none;display:flex;align-items:center;gap:12px;min-height:58px;padding:10px 13px;cursor:pointer;user-select:none}
 .aspectPicker>summary::-webkit-details-marker{display:none}

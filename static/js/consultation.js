@@ -650,14 +650,15 @@
       window.t('js.video.estimate')+' ≈ '+money(seconds*rate+extra)+' ('+seconds+' s × '+money(rate)+'/s'+(extra?' + '+money(extra):'')+')';
   }
   function videoChoices(id,values,preferred){
-    var field=videoField(id);
+    var field=videoField(id),options=Array.isArray(values)?values.filter(function(value){return value!==null&&value!==undefined&&String(value).trim()!=='';}):[];
     field.replaceChildren();
-    values.forEach(function(value){
+    options.forEach(function(value){
       var label=id==='Duration'?window.t('pm.media.sec',{n:value}):value;
       field.add(new Option(label,value));
     });
-    if(values.map(String).includes(String(preferred)))field.value=String(preferred);
-    field.closest('.field').hidden=!values.length;
+    var selected=options.find(function(value){return String(value)===String(preferred);});
+    field.value=String(selected===undefined?(options[0]===undefined?'':options[0]):selected);
+    field.closest('.field').hidden=!options.length;
   }
   function applyVideoModel(saved){
     var model=videoModels.find(function(m){return m.id===videoField('Model').value;});
